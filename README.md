@@ -43,6 +43,16 @@ python manage.py load_fuel_stations --clear
 
 Stations are matched to latitude/longitude by **city + state**. Rows that cannot be geocoded are still imported with null coordinates.
 
+## Routing (OSRM)
+
+Driving routes use the free public OSRM demo API — **one HTTP call** per route:
+
+```bash
+python manage.py fetch_route "Chicago, IL" "Dallas, TX"
+```
+
+Locations are geocoded offline from `data/us_cities.csv` (no extra map API calls for city lookup).
+
 ## Status
 
-Fuel station model + CSV import are in place. Routing API and fuel-stop optimization coming next.
+Fuel stations + OSRM routing client are in place. Fuel-stop optimization and the public HTTP API coming next.

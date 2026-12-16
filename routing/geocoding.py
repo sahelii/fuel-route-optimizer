@@ -55,3 +55,38 @@ def geocode_city_state(city: str, state: str) -> tuple[float, float] | None:
     if not key[0] or not key[1]:
         return None
     return load_city_index().get(key)
+
+
+def parse_location(value: str) -> tuple[str, str]:
+    """
+    Parse a USA location string into (city, state).
+
+    Accepted forms:
+      - "Chicago, IL"
+      - "Chicago,IL"
+      - "Los Angeles, CA"
+    """
+    text = (value or "").strip()
+    if "," not in text:
+        raise ValueError(
+            'Location must look like "City, ST" (example: "Chicago, IL").'
+        )
+
+    city_part, state_part = text.rsplit(",", 1)
+    city = city_part.strip()
+    state = state_part.strip().upper()
+
+    if not city or len(state) != 2 or not state.isalpha():
+        raise ValueError(
+            f'Could not parse "{value}". Use "City, ST" with a 2-letter state code.'
+        )
+    return city, state
+
+
+def geocode_location(value: str) -> tuple[float, float]:
+    """Geocode a "City, ST" string. Raises ValueError if unknown."""
+    city, state = parse_location(value)
+    coords = geocode_city_state(city, state)
+    if coords is None:
+        raise ValueError(f'Unknown US city/state: "{city}, {state}".')
+    return coords

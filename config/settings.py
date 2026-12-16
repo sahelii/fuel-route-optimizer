@@ -121,3 +121,6 @@ STATIC_URL = 'static/'
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+# Public OSRM demo server (free, no API key). Prefer one call per user request.
+OSRM_BASE_URL = 'https://router.project-osrm.org'
