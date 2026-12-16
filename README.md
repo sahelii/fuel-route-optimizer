@@ -5,7 +5,8 @@ Django API that plans a USA driving route and suggests **cost-effective fuel sto
 ## Features
 
 - Start / finish as `"City, ST"` (USA)
-- Route + map link via free **OSRM** (ideally **1 external call** per request)
+- Route + interactive map (Leaflet) with **fuel-stop markers**
+- Free **OSRM** routing — **1 external call** per request
 - Offline city geocoding (no geocoding API)
 - Fuel stops under a **500-mile** range at **10 MPG**
 - Total fuel cost from the provided price CSV
@@ -16,6 +17,7 @@ Django API that plans a USA driving route and suggests **cost-effective fuel sto
 - Django 5.2
 - OSRM public demo: `https://router.project-osrm.org`
 - SQLite for local station storage
+- Leaflet + OpenStreetMap tiles for the map page
 
 ## Setup
 
@@ -42,25 +44,28 @@ python manage.py runserver
 
 ### `GET /api/route/?start=Chicago,%20IL&finish=Dallas,%20TX`
 
-**Query params**
+Returns JSON: route geometry, map links, fuel stops, total cost.
 
 | Param    | Example        | Description        |
 |----------|----------------|--------------------|
 | `start`  | `Chicago, IL`  | Origin city/state  |
 | `finish` | `Dallas, TX`   | Destination        |
 
-**Example (curl)**
-
 ```bash
 curl "http://127.0.0.1:8000/api/route/?start=Chicago,%20IL&finish=Dallas,%20TX"
 ```
 
-**Example (Postman)**
+### `GET /api/route/map/?start=Chicago,%20IL&finish=Dallas,%20TX`
+
+Interactive map: route line + start/finish + fuel stops. Open in a browser (also returned as `route.map_url` in the JSON).
+
+### Postman
 
 1. Method: `GET`
 2. URL: `http://127.0.0.1:8000/api/route/`
 3. Params: `start` = `Chicago, IL`, `finish` = `Dallas, TX`
-4. Send — open `route.map_url` for the map; inspect `fuel.stops` and `fuel.total_cost_usd`
+4. Send → check `fuel.stops`, `fuel.total_cost_usd`
+5. Open `route.map_url` in a browser to show the map with fuel markers
 
 **Response (shape)**
 
@@ -71,27 +76,17 @@ curl "http://127.0.0.1:8000/api/route/?start=Chicago,%20IL&finish=Dallas,%20TX"
   "route": {
     "distance_miles": 913.41,
     "duration_hours": 17.1,
-    "map_url": "https://www.openstreetmap.org/directions?...",
-    "geometry": {"type": "LineString", "coordinates": [[-87.61, 41.88], "..."]}
+    "map_url": "http://127.0.0.1:8000/api/route/map/?start=Chicago%2C+IL&finish=Dallas%2C+TX",
+    "map_page_url": "http://127.0.0.1:8000/api/route/map/?start=Chicago%2C+IL&finish=Dallas%2C+TX",
+    "openstreetmap_directions_url": "https://www.openstreetmap.org/directions?...",
+    "geometry": {"type": "LineString", "coordinates": [[-87.61, 41.88]]}
   },
   "fuel": {
     "mpg": 10,
     "max_range_miles": 500,
-    "total_gallons": 91.34,
-    "total_cost_usd": 275.12,
-    "stops": [
-      {
-        "name": "...",
-        "city": "...",
-        "state": "...",
-        "retail_price": 2.999,
-        "distance_along_route_miles": 412.5,
-        "gallons_purchased": 41.25,
-        "cost_usd": 123.7,
-        "latitude": 0,
-        "longitude": 0
-      }
-    ]
+    "total_gallons": 91.35,
+    "total_cost_usd": 264.81,
+    "stops": []
   },
   "external_api_calls": {"osrm_route": 1, "geocoding": 0}
 }
@@ -116,18 +111,32 @@ curl "http://127.0.0.1:8000/api/route/?start=Chicago,%20IL&finish=Dallas,%20TX"
 ## Helper commands
 
 ```bash
-# Verify OSRM only
 python manage.py fetch_route "Chicago, IL" "Dallas, TX"
-
-# Reload prices
 python manage.py load_fuel_stations --clear
-```
-
-## Tests
-
-```bash
 python manage.py test routing
 ```
+
+## Loom demo script (~5 min)
+
+1. Show repo README + project layout (`routing/services/`)
+2. Start server; in Postman call `/api/route/?start=Chicago, IL&finish=Dallas, TX`
+3. Point out `external_api_calls.osrm_route = 1`, `fuel.stops`, `total_cost_usd`
+4. Open `map_url` — show route + fuel markers
+5. Walk code briefly: `planner.py` → `osrm.py` → `fuel.py`
+6. Mention offline geocoding + preloaded stations for speed
+
+## Submission checklist
+
+- [x] Django API with start/finish
+- [x] Map of route + fuel stops
+- [x] 500-mile range, multiple stops
+- [x] Total fuel $ at 10 MPG
+- [x] Assessment CSV
+- [x] Free routing API (OSRM), 1 call/request
+- [ ] Loom video (you record)
+- [ ] Paste GitHub + Loom into Spotter Teamtailor form
+
+**GitHub:** https://github.com/sahelii/fuel-route-optimizer
 
 ## Project layout
 
@@ -136,7 +145,8 @@ config/                 Django settings / URLs
 routing/
   models.py             FuelStation
   geocoding.py          Offline city lookup
-  views.py              /api/route/
+  views.py              /api/route/ + map page
+  templates/routing/    Leaflet map
   services/
     osrm.py             OSRM client (1 call)
     geo.py              Corridor / distance helpers

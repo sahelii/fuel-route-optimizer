@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fuel route: {{ start }} → {{ finish }}</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <style>
+    :root {
+      --ink: #15202b;
+      --muted: #5b6b7c;
+      --panel: rgba(255, 255, 255, 0.94);
+      --line: #1f6feb;
+      --fuel: #c45c26;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      color: var(--ink);
+      background: #dfe7ef;
+    }
+    #map { height: 100vh; width: 100%; }
+    .panel {
+      position: absolute;
+      z-index: 1000;
+      top: 12px;
+      left: 12px;
+      width: min(360px, calc(100vw - 24px));
+      max-height: calc(100vh - 24px);
+      overflow: auto;
+      background: var(--panel);
+      border-radius: 12px;
+      padding: 14px 16px;
+      box-shadow: 0 10px 30px rgba(21, 32, 43, 0.18);
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 1.05rem;
+      line-height: 1.3;
+    }
+    .meta, .stop {
+      font-size: 0.86rem;
+      color: var(--muted);
+    }
+    .cost {
+      margin: 10px 0 0;
+      font-size: 1rem;
+      font-weight: 700;
+      color: var(--ink);
+    }
+    ol {
+      margin: 10px 0 0;
+      padding-left: 18px;
+    }
+    li { margin: 6px 0; }
+    .price { color: var(--fuel); font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="panel">
+    <h1>{{ start }} → {{ finish }}</h1>
+    <div class="meta">
+      {{ distance_miles }} miles · {{ duration_hours }} hours · {{ stops|length }} fuel stop{{ stops|length|pluralize }}
+    </div>
+    <div class="cost">Total fuel: ${{ total_cost_usd }} ({{ total_gallons }} gal @ {{ mpg }} mpg)</div>
+    {% if stops %}
+    <ol>
+      {% for stop in stops %}
+      <li>
+        <strong>{{ stop.name }}</strong><br>
+        <span class="stop">
+          {{ stop.city }}, {{ stop.state }} · mile {{ stop.distance_along_route_miles }} ·
+          <span class="price">${{ stop.retail_price }}/gal</span> · ${{ stop.cost_usd }}
+        </span>
+      </li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <p class="meta">No fuel stops required for this distance with a full tank.</p>
+    {% endif %}
+  </div>
+  <div id="map"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    const trip = {{ trip_json|safe }};
+    const map = L.map('map');
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 18,
+      attribution: '&copy; OpenStreetMap'
+    }).addTo(map);
+
+    const latLngs = trip.route.geometry.coordinates.map(([lon, lat]) => [lat, lon]);
+    const routeLine = L.polyline(latLngs, { color: '#1f6feb', weight: 5, opacity: 0.9 }).addTo(map);
+
+    const start = [trip.start.latitude, trip.start.longitude];
+    const finish = [trip.finish.latitude, trip.finish.longitude];
+    L.marker(start).addTo(map).bindPopup(`<strong>Start</strong><br>${trip.start.label}`);
+    L.marker(finish).addTo(map).bindPopup(`<strong>Finish</strong><br>${trip.finish.label}`);
+
+    const fuelIcon = L.divIcon({
+      className: '',
+      html: '<div style="background:#c45c26;color:#fff;border-radius:50%;width:26px;height:26px;display:flex;align-items:center;justify-content:center;font:700 12px sans-serif;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35)">F</div>',
+      iconSize: [26, 26],
+      iconAnchor: [13, 13],
+    });
+
+    trip.fuel.stops.forEach((stop, index) => {
+      L.marker([stop.latitude, stop.longitude], { icon: fuelIcon })
+        .addTo(map)
+        .bindPopup(
+          `<strong>Fuel stop ${index + 1}</strong><br>` +
+          `${stop.name}<br>${stop.city}, ${stop.state}<br>` +
+          `$${stop.retail_price}/gal · ${stop.gallons_purchased} gal · $${stop.cost_usd}`
+        );
+    });
+
+    map.fitBounds(routeLine.getBounds(), { padding: [40, 40] });
+  </script>
+</body>
+</html>

@@ -75,3 +75,7 @@ class HealthEndpointTests(TestCase):
     def test_route_requires_params(self):
         response = self.client.get("/api/route/")
         self.assertEqual(response.status_code, 400)
+
+    def test_map_requires_params(self):
+        response = self.client.get("/api/route/map/")
+        self.assertEqual(response.status_code, 400)
