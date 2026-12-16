@@ -12,7 +12,7 @@ class FuelStation(models.Model):
     rack_id = models.PositiveIntegerField(null=True, blank=True)
     retail_price = models.DecimalField(max_digits=8, decimal_places=5)
 
-    # Approximate location from city/state geocoding (not street-level).
+    # Approximate location from city/state geocoding (not street level).
     latitude = models.FloatField(null=True, blank=True, db_index=True)
     longitude = models.FloatField(null=True, blank=True, db_index=True)
 

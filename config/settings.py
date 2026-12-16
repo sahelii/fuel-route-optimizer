@@ -25,7 +25,7 @@ SECRET_KEY = 'django-insecure-ptt2_!l&32$*!_f9+4r-931m+*my=q1#y_7fa=wy)z%1g%#wx2
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
 
-ALLOWED_HOSTS = []
+ALLOWED_HOSTS = ['localhost', '127.0.0.1', 'testserver']
 
 
 # Application definition
@@ -124,3 +124,9 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 # Public OSRM demo server (free, no API key). Prefer one call per user request.
 OSRM_BASE_URL = 'https://router.project-osrm.org'
+
+# Vehicle + fuel-planning defaults (assessment constraints).
+VEHICLE_MAX_RANGE_MILES = 500
+VEHICLE_MPG = 10
+FUEL_CORRIDOR_MILES = 10
+ROUTE_SAMPLE_EVERY_MILES = 5
