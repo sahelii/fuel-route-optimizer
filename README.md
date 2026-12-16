@@ -31,8 +31,18 @@ python manage.py runserver
 
 ## Data
 
-Fuel prices live in `data/fuel-prices.csv` (OPIS truck stop retail prices used for the assessment).
+- `data/fuel-prices.csv` — OPIS truck stop retail prices (assessment dataset)
+- `data/us_cities.csv` — local city coordinates for offline geocoding (no external geo API)
+
+Load stations into the database:
+
+```bash
+python manage.py migrate
+python manage.py load_fuel_stations --clear
+```
+
+Stations are matched to latitude/longitude by **city + state**. Rows that cannot be geocoded are still imported with null coordinates.
 
 ## Status
 
-Initial project scaffold. Routing and fuel-stop optimization coming next.
+Fuel station model + CSV import are in place. Routing API and fuel-stop optimization coming next.
