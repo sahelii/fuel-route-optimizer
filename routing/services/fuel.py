@@ -7,6 +7,7 @@ cheaper sequence later; we document that trade-off instead of claiming optimalit
 
 from __future__ import annotations
 
+import bisect
 from dataclasses import asdict, dataclass
 from decimal import Decimal
 
@@ -207,7 +208,7 @@ def plan_fuel_stops(
             assumptions=assumptions,
         )
 
-    # One O(n) backward pass → O(1) lookup per candidate (avoids O(k·n) re-scans).
+    # One O(n) backward pass → O(1) feasibility lookup per candidate.
     stations_reaching_dest = precompute_stations_reaching_destination(
         stations, total_distance_miles, max_range
     )
@@ -225,11 +226,10 @@ def plan_fuel_stops(
             raise FuelPlanningError("Fuel planner failed to converge.")
 
         reach = position + fuel_miles
-        reachable = [
-            s
-            for s in stations
-            if position < s.distance_along_route_miles <= reach + 1e-9
-        ]
+        # Sorted miles + bisect → only examine stations in (position, reach].
+        reachable = _stations_in_mile_window(
+            stations, station_miles, lo_exclusive=position, hi_inclusive=reach
+        )
         if not reachable:
             raise FuelPlanningError(
                 "Cannot complete the trip with a 500-mile range: "
@@ -295,6 +295,19 @@ def plan_fuel_stops(
         mpg=miles_per_gallon,
         assumptions=assumptions,
     )
+
+
+def _stations_in_mile_window(
+    stations: list[RouteStation],
+    station_miles: list[float],
+    *,
+    lo_exclusive: float,
+    hi_inclusive: float,
+) -> list[RouteStation]:
+    """Return stations with mile marker in (lo_exclusive, hi_inclusive] via bisect."""
+    left = bisect.bisect_right(station_miles, lo_exclusive)
+    right = bisect.bisect_right(station_miles, hi_inclusive + 1e-9)
+    return stations[left:right]
 
 
 def precompute_stations_reaching_destination(
@@ -428,9 +441,11 @@ def _base_assumptions(max_range: float, mpg: float, tank_capacity_gallons: float
         ),
         "algorithm": (
             "Feasibility-aware greedy — NOT globally optimal. Precompute which "
-            "stations can reach the destination in one O(n) pass, then among "
-            "currently reachable feasible stations pick cheapest; ties → farthest. "
-            "Overall planning is O(n + stops·k), not a claim that every step is O(n)."
+            "stations can reach the destination in one O(n) pass. Each refill step "
+            "uses bisect on sorted mile markers to fetch only stations in the current "
+            "range window (size k), then picks the cheapest feasible; ties → farthest. "
+            "Overall ~O(n + S·log n + Σk) where S is the number of required stops and "
+            "k is candidates examined in each window — not O(S·n) full-list scans."
         ),
     }
 

@@ -5,6 +5,7 @@ from django.test import SimpleTestCase, TestCase
 from routing.services.fuel import (
     FuelPlanningError,
     RouteStation,
+    _stations_in_mile_window,
     can_reach_destination,
     plan_fuel_stops,
 )
@@ -116,6 +117,19 @@ class FuelPlannerTests(SimpleTestCase):
         self.assertTrue(can_reach_destination(0.0, miles, 900.0, 500.0))
         self.assertFalse(can_reach_destination(0.0, [600.0], 900.0, 500.0))
         self.assertTrue(can_reach_destination(0.0, [], 400.0, 500.0))
+
+    def test_mile_window_uses_sorted_slice(self):
+        stations = [
+            _station(100, "3.00", 1),
+            _station(250, "3.00", 2),
+            _station(400, "3.00", 3),
+            _station(600, "3.00", 4),
+        ]
+        miles = [s.distance_along_route_miles for s in stations]
+        window = _stations_in_mile_window(
+            stations, miles, lo_exclusive=100.0, hi_inclusive=500.0
+        )
+        self.assertEqual([s.opis_id for s in window], [2, 3])
 
     def test_assumptions_disclose_limits(self):
         plan = plan_fuel_stops(
