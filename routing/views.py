@@ -88,7 +88,8 @@ def _resolve_payload(start: str, finish: str):
     payload = trip.to_dict()
     # Drop host-agnostic OSM directions URL into route for caching; map_page is added later.
     set_cached_plan(start, finish, payload)
-    return payload, None, False, 1
+    osrm_calls = 1 if trip.osrm_called else 0
+    return payload, None, False, osrm_calls
 
 
 @require_GET
@@ -96,7 +97,8 @@ def route_api(request):
     """
     GET /api/route/?start=Chicago,%20IL&finish=Dallas,%20TX
 
-    Returns route map data, optimal fuel stops, and total fuel cost.
+    Returns route map data, cost-effective (feasibility-aware greedy — not
+    globally optimal) fuel stops, and fuel cost fields.
     """
     started = time.perf_counter()
     start, finish, error = _parse_endpoints(request)

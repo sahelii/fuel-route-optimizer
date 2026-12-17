@@ -248,6 +248,52 @@ class HealthEndpointTests(TestCase):
         response = self.client.get("/api/route/")
         self.assertEqual(response.status_code, 400)
 
+    def test_route_rejects_empty_start(self):
+        response = self.client.get(
+            "/api/route/", {"start": "  ", "finish": "Dallas, TX"}
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_route_rejects_invalid_location_format(self):
+        response = self.client.get(
+            "/api/route/", {"start": "Chicago", "finish": "Dallas, TX"}
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("City, ST", response.json()["error"])
+
+    def test_route_rejects_unknown_city(self):
+        response = self.client.get(
+            "/api/route/",
+            {"start": "NotARealCity, IL", "finish": "Dallas, TX"},
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("Unknown", response.json()["error"])
+
+    def test_route_rejects_non_us_location(self):
+        response = self.client.get(
+            "/api/route/",
+            {"start": "Toronto, ON", "finish": "Dallas, TX"},
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_route_same_start_and_finish(self):
+        response = self.client.get(
+            "/api/route/",
+            {"start": "Chicago, IL", "finish": "Chicago, IL"},
+        )
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["route"]["distance_miles"], 0.0)
+        self.assertEqual(body["fuel"]["stops"], [])
+        self.assertEqual(body["fuel"]["total_cost_usd"], 0.0)
+
+    def test_route_post_not_allowed(self):
+        response = self.client.post(
+            "/api/route/",
+            {"start": "Chicago, IL", "finish": "Dallas, TX"},
+        )
+        self.assertEqual(response.status_code, 405)
+
     def test_map_requires_params(self):
         response = self.client.get("/api/route/map/")
         self.assertEqual(response.status_code, 400)

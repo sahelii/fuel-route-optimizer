@@ -69,19 +69,48 @@ def get_driving_route(
         raise RoutingError(f"Could not find a driving route ({message}).")
 
     route = payload["routes"][0]
+    if not isinstance(route, dict):
+        raise RoutingError("Routing service returned a malformed route object.")
+
     geometry = route.get("geometry") or {}
+    if not isinstance(geometry, dict):
+        raise RoutingError("Routing service returned malformed route geometry.")
+
     coords = geometry.get("coordinates") or []
-    if not coords:
+    if not isinstance(coords, list) or not coords:
         raise RoutingError("Routing service returned a route without geometry.")
 
-    distance_miles = float(route["distance"]) / METERS_PER_MILE
-    duration_seconds = float(route.get("duration") or 0.0)
-    map_url = _build_map_url(start_lat, start_lon, end_lat, end_lon, coords)
+    cleaned_coords: list[list[float]] = []
+    for point in coords:
+        if not isinstance(point, (list, tuple)) or len(point) < 2:
+            raise RoutingError("Routing service returned invalid geometry coordinates.")
+        try:
+            lon = float(point[0])
+            lat = float(point[1])
+        except (TypeError, ValueError) as exc:
+            raise RoutingError(
+                "Routing service returned non-numeric geometry coordinates."
+            ) from exc
+        cleaned_coords.append([lon, lat])
+
+    try:
+        distance_meters = float(route["distance"])
+        duration_seconds = float(route.get("duration") or 0.0)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise RoutingError(
+            "Routing service returned a route without a valid distance/duration."
+        ) from exc
+
+    if distance_meters < 0 or duration_seconds < 0:
+        raise RoutingError("Routing service returned negative distance or duration.")
+
+    distance_miles = distance_meters / METERS_PER_MILE
+    map_url = _build_map_url(start_lat, start_lon, end_lat, end_lon, cleaned_coords)
 
     return RouteResult(
         distance_miles=round(distance_miles, 2),
         duration_seconds=duration_seconds,
-        geometry_coordinates=coords,
+        geometry_coordinates=cleaned_coords,
         map_url=map_url,
     )
 

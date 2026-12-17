@@ -27,6 +27,7 @@ class PlannedTrip:
     route: RouteResult
     fuel: FuelPlan
     route_geojson: dict
+    osrm_called: bool = True
 
     def to_dict(self) -> dict:
         return {
@@ -60,7 +61,7 @@ class PlannedTrip:
                 "assumptions": self.fuel.assumptions,
             },
             "external_api_calls": {
-                "osrm_route": 1,
+                "osrm_route": 1 if self.osrm_called else 0,
                 "geocoding": 0,
             },
         }
@@ -72,6 +73,32 @@ def plan_trip(start: str, finish: str) -> PlannedTrip:
     """
     start_lat, start_lon = geocode_location(start)
     finish_lat, finish_lon = geocode_location(finish)
+
+    # Same point → zero-distance trip without calling OSRM.
+    if abs(start_lat - finish_lat) < 1e-6 and abs(start_lon - finish_lon) < 1e-6:
+        route = RouteResult(
+            distance_miles=0.0,
+            duration_seconds=0.0,
+            geometry_coordinates=[[start_lon, start_lat]],
+            map_url=(
+                "https://www.openstreetmap.org/"
+                f"#map=12/{start_lat}/{start_lon}"
+            ),
+        )
+        fuel = plan_fuel_stops([], total_distance_miles=0.0)
+        return PlannedTrip(
+            start=start.strip(),
+            finish=finish.strip(),
+            start_coordinates={"latitude": start_lat, "longitude": start_lon},
+            finish_coordinates={"latitude": finish_lat, "longitude": finish_lon},
+            route=route,
+            fuel=fuel,
+            route_geojson={
+                "type": "LineString",
+                "coordinates": [[start_lon, start_lat]],
+            },
+            osrm_called=False,
+        )
 
     route = get_driving_route(start_lat, start_lon, finish_lat, finish_lon)
 
@@ -103,6 +130,7 @@ def plan_trip(start: str, finish: str) -> PlannedTrip:
         route=route,
         fuel=fuel,
         route_geojson=geojson,
+        osrm_called=True,
     )
 
 

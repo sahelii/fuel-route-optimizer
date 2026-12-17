@@ -53,6 +53,47 @@ Vehicle defaults: **500-mile** range, **10 mpg**, starts with a **full tank**.
 
 A Postman collection is in `postman/`.
 
+### Example response (truncated)
+
+```json
+{
+  "route": {
+    "distance_miles": 913.41,
+    "map_url": "http://127.0.0.1:8000/api/route/map/?start=Chicago%2C+IL&finish=Dallas%2C+TX"
+  },
+  "fuel": {
+    "mpg": 10.0,
+    "max_range_miles": 500.0,
+    "tank_capacity_gallons": 50.0,
+    "gallons_consumed": 91.35,
+    "gallons_purchased": 57.9,
+    "total_cost_usd": 167.84,
+    "estimated_trip_fuel_cost_usd": 264.81,
+    "stops": [
+      {
+        "name": "QUIKTRIP #605",
+        "city": "Saint Louis",
+        "state": "MO",
+        "retail_price": 2.899,
+        "distance_along_route_miles": 302.01,
+        "gallons_purchased": 30.2,
+        "cost_usd": 87.55,
+        "geocode_precision": "city"
+      }
+    ],
+    "assumptions": {
+      "starts_with_full_tank": true,
+      "globally_optimal": false,
+      "station_geocode_precision": "city"
+    }
+  },
+  "external_api_calls": {"osrm_route": 1, "geocoding": 0},
+  "meta": {"duration_ms": 1800.0, "cache_hit": false}
+}
+```
+
+`total_cost_usd` is actual pump spend; `estimated_trip_fuel_cost_usd` is hypothetical. Short trips can return `stops: []` and `total_cost_usd: 0`.
+
 ## Approach
 
 1. Resolve start/finish with a local US cities file (no geocoding API)
@@ -61,7 +102,7 @@ A Postman collection is in `postman/`.
 4. Pick stops with a feasibility-aware greedy (cheapest feasible reachable stop; not a global optimum)
 5. Cache identical start/finish pairs in-process
 
-Station coordinates are **city-level** because the price CSV has no lat/lon. Details and trade-offs are in [DESIGN.md](DESIGN.md).
+**Limitation:** station coordinates are **city-level** (CSV has no lat/lon), so map pins and corridor placement are approximate — same-city stops can overlap. See [DESIGN.md](DESIGN.md).
 
 ## Tests
 

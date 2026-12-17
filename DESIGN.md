@@ -6,7 +6,7 @@ Start and finish are geocoded offline from `data/us_cities.csv`. The driving pat
 
 ## Fuel stops
 
-Stations are loaded from the assessment CSV into SQLite. Because the CSV has no coordinates, each stop is placed at its **city centroid**. Only stations within a small corridor of the route polyline are considered.
+Stations are loaded from the assessment CSV into SQLite. Because the CSV has no coordinates, each stop is placed at its **city centroid** (not the highway exit). Multiple stops in the same city can share nearly the same map pin, and their mile markers are approximate associations to nearby sampled route points. This limitation is also returned in `fuel.assumptions.station_geocode_precision`.
 
 Stop selection is a **feasibility-aware greedy**:
 
@@ -14,7 +14,15 @@ Stop selection is a **feasibility-aware greedy**:
 2. Among stations reachable with the current tank that pass that check, pick the cheapest (ties → farthest)
 3. If none are feasible, fail rather than choosing an unsafe stop
 
-This is **not** globally optimal. A more expensive stop early can sometimes unlock a cheaper sequence later; a full DP was skipped given city-level location noise and assessment scope. Overall planning cost is roughly **O(n + stops·k)**.
+This is **not** globally optimal. A more expensive stop early can sometimes unlock a cheaper sequence later; a full DP was skipped given city-level location noise and assessment scope.
+
+### Complexity
+
+- Sorting corridor candidates by mile marker: **O(n log n)**
+- One **O(n)** backward pass marks which stations can still reach the destination
+- Each refill step uses **bisect** on sorted mile markers to load only stations in `(position, position+range]` — **O(log n + k)** where **k** is the window size (not a full O(n) scan)
+- Feasibility filter + pick cheapest among those k candidates: **O(k)**
+- Overall: **O(n log n + S·log n + Σ kᵢ)** for S required stops — not O(S·n)
 
 ## Cost accounting
 
