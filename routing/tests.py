@@ -131,6 +131,41 @@ class FuelPlannerTests(SimpleTestCase):
         )
         self.assertEqual([s.opis_id for s in window], [2, 3])
 
+    def test_mile_window_excludes_exact_lower_bound(self):
+        stations = [
+            _station(100, "3.00", 1),
+            _station(200, "3.00", 2),
+            _station(300, "3.00", 3),
+        ]
+        miles = [s.distance_along_route_miles for s in stations]
+        window = _stations_in_mile_window(
+            stations, miles, lo_exclusive=100.0, hi_inclusive=300.0
+        )
+        self.assertEqual([s.opis_id for s in window], [2, 3])
+
+    def test_mile_window_includes_exact_upper_bound(self):
+        stations = [
+            _station(100, "3.00", 1),
+            _station(250, "3.00", 2),
+            _station(500, "3.00", 3),
+        ]
+        miles = [s.distance_along_route_miles for s in stations]
+        window = _stations_in_mile_window(
+            stations, miles, lo_exclusive=0.0, hi_inclusive=500.0
+        )
+        self.assertEqual([s.opis_id for s in window], [1, 2, 3])
+
+    def test_mile_window_empty_range(self):
+        stations = [
+            _station(100, "3.00", 1),
+            _station(200, "3.00", 2),
+        ]
+        miles = [s.distance_along_route_miles for s in stations]
+        window = _stations_in_mile_window(
+            stations, miles, lo_exclusive=150.0, hi_inclusive=150.0
+        )
+        self.assertEqual(window, [])
+
     def test_assumptions_disclose_limits(self):
         plan = plan_fuel_stops(
             [_station(100, "2.50", 1)],

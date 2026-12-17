@@ -444,8 +444,8 @@ def _base_assumptions(max_range: float, mpg: float, tank_capacity_gallons: float
             "stations can reach the destination in one O(n) pass. Each refill step "
             "uses bisect on sorted mile markers to fetch only stations in the current "
             "range window (size k), then picks the cheapest feasible; ties → farthest. "
-            "Overall ~O(n + S·log n + Σk) where S is the number of required stops and "
-            "k is candidates examined in each window — not O(S·n) full-list scans."
+            "Overall ~O(n log n + S·log n + Σk) including the initial sort, where S is "
+            "required stops and k is candidates in each bisect window — not O(S·n)."
         ),
     }
 
