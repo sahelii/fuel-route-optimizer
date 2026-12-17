@@ -172,14 +172,18 @@ def plan_fuel_stops(
     except (TypeError, ValueError) as exc:
         raise ValueError("total_distance_miles must be a finite number.") from exc
 
-    max_range = float(
-        max_range_miles
-        if max_range_miles is not None
-        else getattr(settings, "VEHICLE_MAX_RANGE_MILES", 500)
-    )
-    miles_per_gallon = float(
-        mpg if mpg is not None else getattr(settings, "VEHICLE_MPG", 10)
-    )
+    try:
+        max_range = float(
+            max_range_miles
+            if max_range_miles is not None
+            else getattr(settings, "VEHICLE_MAX_RANGE_MILES", 500)
+        )
+        miles_per_gallon = float(
+            mpg if mpg is not None else getattr(settings, "VEHICLE_MPG", 10)
+        )
+    except (TypeError, ValueError) as exc:
+        raise ValueError("max_range_miles and mpg must be finite numbers.") from exc
+
     if not math.isfinite(total_distance_miles):
         raise ValueError("total_distance_miles must be a finite number.")
     if not math.isfinite(max_range):

@@ -49,7 +49,7 @@ curl "http://127.0.0.1:8000/api/route/?start=Chicago,%20IL&finish=Dallas,%20TX"
 | `stops` | Required refuel stops (empty if the trip fits in one tank) |
 | `assumptions` | Tank, geocoding, and algorithm notes |
 
-Vehicle defaults: **500-mile** range, **10 mpg**, starts with a **full tank**.
+Vehicle defaults: **500-mile** range, **10 mpg**. Starting **full tank** is our assumption (assessment only gave range/MPG); it is disclosed in `fuel.assumptions`.
 
 A Postman collection is in `postman/`.
 

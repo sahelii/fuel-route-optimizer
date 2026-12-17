@@ -101,6 +101,46 @@ class FuelPlannerTests(SimpleTestCase):
         with self.assertRaises(FuelPlanningError):
             plan_fuel_stops(stations, total_distance_miles=900, max_range_miles=500, mpg=10)
 
+    def test_no_feasible_station_on_long_trip_raises(self):
+        with self.assertRaises(FuelPlanningError) as ctx:
+            plan_fuel_stops([], total_distance_miles=900, max_range_miles=500, mpg=10)
+        self.assertIn("no fuel station", str(ctx.exception).lower())
+
+    def test_exact_max_range_trip_needs_no_stop(self):
+        stations = [_station(250, "2.80", 1), _station(500, "3.10", 2)]
+        plan = plan_fuel_stops(
+            stations, total_distance_miles=500, max_range_miles=500, mpg=10
+        )
+        self.assertEqual(plan.stops, [])
+        self.assertEqual(plan.total_cost_usd, 0.0)
+        self.assertAlmostEqual(plan.gallons_consumed, 50.0)
+        self.assertEqual(plan.gallons_purchased, 0.0)
+
+    def test_station_exactly_at_destination_is_not_required_stop(self):
+        """Destination is reachable on the starting tank; a pin at the finish is optional."""
+        stations = [_station(500, "2.50", 1)]
+        plan = plan_fuel_stops(
+            stations, total_distance_miles=500, max_range_miles=500, mpg=10
+        )
+        self.assertEqual(plan.stops, [])
+        self.assertEqual(plan.total_cost_usd, 0.0)
+        self.assertIsNotNone(plan.recommended_station)
+        self.assertEqual(plan.recommended_station.opis_id, 1)
+
+    def test_station_at_destination_never_required_if_reachable(self):
+        """
+        If a station sits exactly at the finish and is reachable, the trip is
+        already completable — that pin is never a required pump stop.
+        """
+        stations = [_station(400, "3.00", 1), _station(900, "2.70", 2)]
+        plan = plan_fuel_stops(
+            stations, total_distance_miles=900, max_range_miles=500, mpg=10
+        )
+        self.assertEqual([s.opis_id for s in plan.stops], [1])
+        self.assertTrue(
+            all(s.distance_along_route_miles < 900.0 for s in plan.stops)
+        )
+
     def test_reachable_but_not_future_feasible_raises(self):
         """
         Stations are reachable with the current tank, but none can still reach
@@ -191,6 +231,17 @@ class FuelPlannerTests(SimpleTestCase):
         with self.assertRaises(ValueError):
             plan_fuel_stops(stations, total_distance_miles=-1, max_range_miles=500, mpg=10)
 
+    def test_rejects_non_numeric_range_and_mpg(self):
+        stations = [_station(100, "2.50", 1)]
+        with self.assertRaises(ValueError):
+            plan_fuel_stops(
+                stations, total_distance_miles=200, max_range_miles="oops", mpg=10
+            )
+        with self.assertRaises(ValueError):
+            plan_fuel_stops(
+                stations, total_distance_miles=200, max_range_miles=500, mpg=object()
+            )
+
     def test_rejects_non_finite_distance_range_and_mpg(self):
         stations = [_station(100, "2.50", 1)]
         with self.assertRaises(ValueError):
@@ -275,12 +326,15 @@ class HealthEndpointTests(TestCase):
     def test_route_requires_params(self):
         response = self.client.get("/api/route/")
         self.assertEqual(response.status_code, 400)
+        self.assertIn("error", response.json())
+        self.assertTrue(response.json()["error"])
 
     def test_route_rejects_empty_start(self):
         response = self.client.get(
             "/api/route/", {"start": "  ", "finish": "Dallas, TX"}
         )
         self.assertEqual(response.status_code, 400)
+        self.assertIn("error", response.json())
 
     def test_route_rejects_invalid_location_format(self):
         response = self.client.get(

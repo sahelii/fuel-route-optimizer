@@ -26,8 +26,9 @@ This is **not** globally optimal. A more expensive stop early can sometimes unlo
 
 ## Cost accounting
 
-- The vehicle starts with a full tank (already owned)
-- `total_cost_usd` is money spent at pumps after departure
+The assessment specifies a **500-mile max range** and **10 mpg**, but does not say how full the tank is at departure. We treat max range as tank capacity and **assume a full tank at start** — the usual reading for range-constrained routing, and the only simple model that makes “trips under 500 miles need no stop” work without inventing a start-of-trip fill.
+
+- `total_cost_usd` is money spent at pumps **after** departure (initial tank is already owned)
 - Each required stop purchases only the gallons burned since the last fill, capped at tank capacity
 - The final leg after the last stop is not an extra purchase
 - Trips within 500 miles require no stop: pump spend is `$0`; `estimated_trip_fuel_cost_usd` is a separate what-if

@@ -48,8 +48,10 @@ class Command(BaseCommand):
 
         created = 0
         skipped = 0
+        duplicates = 0
         ungeocoded = 0
         batch: list[FuelStation] = []
+        seen_opis_ids: set[int] = set()
 
         with csv_path.open(newline="", encoding="utf-8") as handle:
             reader = csv.DictReader(handle)
@@ -71,6 +73,11 @@ class Command(BaseCommand):
                     if station is None:
                         skipped += 1
                         continue
+                    if station.opis_id in seen_opis_ids:
+                        duplicates += 1
+                        skipped += 1
+                        continue
+                    seen_opis_ids.add(station.opis_id)
                     if not station.has_coordinates:
                         ungeocoded += 1
                     batch.append(station)
@@ -86,7 +93,8 @@ class Command(BaseCommand):
         self.stdout.write(
             self.style.SUCCESS(
                 f"Imported {created:,} stations "
-                f"({ungeocoded:,} without coordinates, {skipped:,} skipped)."
+                f"({ungeocoded:,} without coordinates, {skipped:,} skipped"
+                f", {duplicates:,} duplicate OPIS IDs)."
             )
         )
 
@@ -94,7 +102,10 @@ class Command(BaseCommand):
         try:
             opis_id = int(str(row.get("OPIS Truckstop ID", "")).strip())
             price = Decimal(str(row.get("Retail Price", "")).strip())
-        except (InvalidOperation, ValueError):
+        except (InvalidOperation, TypeError, ValueError):
+            return None
+
+        if price <= 0:
             return None
 
         city = (row.get("City") or "").strip()
