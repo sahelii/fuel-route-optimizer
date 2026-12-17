@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import json
+import time
 from urllib.parse import urlencode
 
 from django.http import JsonResponse
 from django.shortcuts import render
 from django.views.decorators.http import require_GET
 
+from routing.services.cache import get_cached_plan, set_cached_plan
 from routing.services.fuel import FuelPlanningError
 from routing.services.osrm import RoutingError
-from routing.services.planner import PlannedTrip, plan_trip
+from routing.services.planner import plan_trip
 
 
 def _parse_endpoints(request):
@@ -42,14 +44,51 @@ def _map_page_url(request, start: str, finish: str) -> str:
     return request.build_absolute_uri(f"/api/route/map/?{query}")
 
 
-def _enrich(trip: PlannedTrip, request, start: str, finish: str) -> dict:
-    payload = trip.to_dict()
+def _enrich(
+    payload: dict,
+    request,
+    start: str,
+    finish: str,
+    *,
+    duration_ms: float,
+    cache_hit: bool,
+    osrm_calls: int,
+) -> dict:
+    """Attach host-specific map links + performance metadata."""
+    enriched = json.loads(json.dumps(payload))  # deep copy
     map_page = _map_page_url(request, start, finish)
-    payload["route"]["map_page_url"] = map_page
-    # Prefer the interactive map (route + fuel markers) as the primary map link.
-    payload["route"]["map_url"] = map_page
-    payload["route"]["openstreetmap_directions_url"] = trip.route.map_url
-    return payload
+    enriched["route"]["map_page_url"] = map_page
+    enriched["route"]["map_url"] = map_page
+    enriched["external_api_calls"] = {
+        "osrm_route": osrm_calls,
+        "geocoding": 0,
+    }
+    enriched["meta"] = {
+        "duration_ms": round(duration_ms, 1),
+        "cache_hit": cache_hit,
+    }
+    return enriched
+
+
+def _resolve_payload(start: str, finish: str):
+    """
+    Return (payload, error_response, cache_hit, osrm_calls).
+
+    Identical start/finish pairs reuse a cached plan so reviewers see near-instant
+    repeat calls and zero extra OSRM traffic.
+    """
+    cached = get_cached_plan(start, finish)
+    if cached is not None:
+        return cached, None, True, 0
+
+    trip, error = _plan_or_error(start, finish)
+    if error:
+        return None, error, False, 0
+
+    payload = trip.to_dict()
+    # Drop host-agnostic OSM directions URL into route for caching; map_page is added later.
+    set_cached_plan(start, finish, payload)
+    return payload, None, False, 1
 
 
 @require_GET
@@ -59,15 +98,29 @@ def route_api(request):
 
     Returns route map data, optimal fuel stops, and total fuel cost.
     """
+    started = time.perf_counter()
     start, finish, error = _parse_endpoints(request)
     if error:
         return error
 
-    trip, error = _plan_or_error(start, finish)
+    payload, error, cache_hit, osrm_calls = _resolve_payload(start, finish)
     if error:
         return error
 
-    return JsonResponse(_enrich(trip, request, start, finish))
+    duration_ms = (time.perf_counter() - started) * 1000
+    body = _enrich(
+        payload,
+        request,
+        start,
+        finish,
+        duration_ms=duration_ms,
+        cache_hit=cache_hit,
+        osrm_calls=osrm_calls,
+    )
+    response = JsonResponse(body)
+    response["Server-Timing"] = f"app;dur={duration_ms:.1f}"
+    response["X-Cache"] = "HIT" if cache_hit else "MISS"
+    return response
 
 
 @require_GET
@@ -77,28 +130,38 @@ def route_map(request):
 
     Interactive Leaflet map with the route and fuel-stop markers.
     """
+    started = time.perf_counter()
     start, finish, error = _parse_endpoints(request)
     if error:
         return error
 
-    trip, error = _plan_or_error(start, finish)
+    payload, error, cache_hit, osrm_calls = _resolve_payload(start, finish)
     if error:
         return error
 
-    payload = _enrich(trip, request, start, finish)
+    duration_ms = (time.perf_counter() - started) * 1000
+    body = _enrich(
+        payload,
+        request,
+        start,
+        finish,
+        duration_ms=duration_ms,
+        cache_hit=cache_hit,
+        osrm_calls=osrm_calls,
+    )
     return render(
         request,
         "routing/route_map.html",
         {
             "start": start,
             "finish": finish,
-            "distance_miles": payload["route"]["distance_miles"],
-            "duration_hours": payload["route"]["duration_hours"],
-            "total_cost_usd": payload["fuel"]["total_cost_usd"],
-            "total_gallons": payload["fuel"]["total_gallons"],
-            "mpg": payload["fuel"]["mpg"],
-            "stops": payload["fuel"]["stops"],
-            "trip_json": json.dumps(payload),
+            "distance_miles": body["route"]["distance_miles"],
+            "duration_hours": body["route"]["duration_hours"],
+            "total_cost_usd": body["fuel"]["total_cost_usd"],
+            "total_gallons": body["fuel"]["total_gallons"],
+            "mpg": body["fuel"]["mpg"],
+            "stops": body["fuel"]["stops"],
+            "trip_json": json.dumps(body),
         },
     )
 

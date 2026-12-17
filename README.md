@@ -6,10 +6,12 @@ Django API that plans a USA driving route and suggests **cost-effective fuel sto
 
 - Start / finish as `"City, ST"` (USA)
 - Route + interactive map (Leaflet) with **fuel-stop markers**
-- Free **OSRM** routing — **1 external call** per request
+- Free **OSRM** routing — **1 external call** per request (0 on cache hit)
 - Offline city geocoding (no geocoding API)
 - Fuel stops under a **500-mile** range at **10 MPG**
 - Total fuel cost from the provided price CSV
+- Response timing (`meta.duration_ms`, `Server-Timing`) + route cache
+- Postman collection, Docker, CI, and [DESIGN.md](DESIGN.md)
 
 ## Stack
 
@@ -33,6 +35,15 @@ python manage.py migrate
 python manage.py load_fuel_stations --clear
 python manage.py runserver
 ```
+
+### Docker (optional)
+
+```bash
+docker compose up --build
+# API: http://127.0.0.1:8000/api/route/?start=Chicago,%20IL&finish=Dallas,%20TX
+```
+
+Import the Postman collection from `postman/Fuel_Route_Optimizer.postman_collection.json`.
 
 ## API
 
@@ -64,8 +75,9 @@ Interactive map: route line + start/finish + fuel stops. Open in a browser (also
 1. Method: `GET`
 2. URL: `http://127.0.0.1:8000/api/route/`
 3. Params: `start` = `Chicago, IL`, `finish` = `Dallas, TX`
-4. Send → check `fuel.stops`, `fuel.total_cost_usd`
-5. Open `route.map_url` in a browser to show the map with fuel markers
+4. Send → check `fuel.stops`, `fuel.total_cost_usd`, `meta.duration_ms`
+5. Send the **same** request again → `meta.cache_hit: true`, `external_api_calls.osrm_route: 0`
+6. Open `route.map_url` in a browser to show the map with fuel markers
 
 **Response (shape)**
 
@@ -118,12 +130,13 @@ python manage.py test routing
 
 ## Loom demo script (~5 min)
 
-1. Show repo README + project layout (`routing/services/`)
-2. Start server; in Postman call `/api/route/?start=Chicago, IL&finish=Dallas, TX`
-3. Point out `external_api_calls.osrm_route = 1`, `fuel.stops`, `total_cost_usd`
-4. Open `map_url` — show route + fuel markers
-5. Walk code briefly: `planner.py` → `osrm.py` → `fuel.py`
-6. Mention offline geocoding + preloaded stations for speed
+1. Show README + `DESIGN.md` (why 1 OSRM call / caching)
+2. Postman: `/api/route/?start=Chicago, IL&finish=Dallas, TX`
+3. Point out `external_api_calls.osrm_route = 1`, `fuel.stops`, `total_cost_usd`, `meta.duration_ms`
+4. Repeat the same request → cache hit, `osrm_route = 0`, much faster
+5. Open `map_url` — route + fuel markers
+6. Code tour: `planner.py` → `osrm.py` → `fuel.py` (30–60s)
+7. Mention CI + Docker for reviewers
 
 ## Submission checklist
 

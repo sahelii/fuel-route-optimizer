@@ -1,0 +1,89 @@
+{
+  "info": {
+    "name": "Fuel Route Optimizer",
+    "description": "Spotter assessment API demos",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Health",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "http://127.0.0.1:8000/api/health/"
+      }
+    },
+    {
+      "name": "Route Chicago to Dallas",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "http://127.0.0.1:8000/api/route/?start=Chicago, IL&finish=Dallas, TX",
+          "protocol": "http",
+          "host": ["127", "0", "0", "1"],
+          "port": "8000",
+          "path": ["api", "route", ""],
+          "query": [
+            {"key": "start", "value": "Chicago, IL"},
+            {"key": "finish", "value": "Dallas, TX"}
+          ]
+        }
+      }
+    },
+    {
+      "name": "Route Chicago to Dallas (repeat - expect cache hit)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "http://127.0.0.1:8000/api/route/?start=Chicago, IL&finish=Dallas, TX",
+          "protocol": "http",
+          "host": ["127", "0", "0", "1"],
+          "port": "8000",
+          "path": ["api", "route", ""],
+          "query": [
+            {"key": "start", "value": "Chicago, IL"},
+            {"key": "finish", "value": "Dallas, TX"}
+          ]
+        }
+      }
+    },
+    {
+      "name": "Map Chicago to Dallas",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "http://127.0.0.1:8000/api/route/map/?start=Chicago, IL&finish=Dallas, TX",
+          "protocol": "http",
+          "host": ["127", "0", "0", "1"],
+          "port": "8000",
+          "path": ["api", "route", "map", ""],
+          "query": [
+            {"key": "start", "value": "Chicago, IL"},
+            {"key": "finish", "value": "Dallas, TX"}
+          ]
+        }
+      }
+    },
+    {
+      "name": "Route Los Angeles to Phoenix",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "http://127.0.0.1:8000/api/route/?start=Los Angeles, CA&finish=Phoenix, AZ",
+          "protocol": "http",
+          "host": ["127", "0", "0", "1"],
+          "port": "8000",
+          "path": ["api", "route", ""],
+          "query": [
+            {"key": "start", "value": "Los Angeles, CA"},
+            {"key": "finish", "value": "Phoenix, AZ"}
+          ]
+        }
+      }
+    }
+  ]
+}

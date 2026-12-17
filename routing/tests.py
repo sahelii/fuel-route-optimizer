@@ -79,3 +79,48 @@ class HealthEndpointTests(TestCase):
     def test_map_requires_params(self):
         response = self.client.get("/api/route/map/")
         self.assertEqual(response.status_code, 400)
+
+    def test_cached_route_skips_planner_on_repeat(self):
+        from unittest.mock import MagicMock, patch
+
+        from django.core.cache import cache
+
+        cache.clear()
+        trip = MagicMock()
+        trip.to_dict.return_value = {
+            "start": {"label": "Chicago, IL", "latitude": 41.0, "longitude": -87.0},
+            "finish": {"label": "Dallas, TX", "latitude": 32.0, "longitude": -96.0},
+            "route": {
+                "distance_miles": 900.0,
+                "duration_hours": 14.0,
+                "map_url": "https://example.com/osm",
+                "geometry": {"type": "LineString", "coordinates": []},
+            },
+            "fuel": {
+                "mpg": 10,
+                "max_range_miles": 500,
+                "total_gallons": 90.0,
+                "total_cost_usd": 200.0,
+                "stops": [],
+            },
+            "external_api_calls": {"osrm_route": 1, "geocoding": 0},
+        }
+        trip.route.map_url = "https://example.com/osm"
+
+        with patch("routing.views.plan_trip", return_value=trip) as mocked:
+            first = self.client.get(
+                "/api/route/",
+                {"start": "Chicago, IL", "finish": "Dallas, TX"},
+            )
+            second = self.client.get(
+                "/api/route/",
+                {"start": "Chicago, IL", "finish": "Dallas, TX"},
+            )
+
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 200)
+        self.assertFalse(first.json()["meta"]["cache_hit"])
+        self.assertTrue(second.json()["meta"]["cache_hit"])
+        self.assertEqual(second.json()["external_api_calls"]["osrm_route"], 0)
+        self.assertEqual(mocked.call_count, 1)
+        self.assertIn("duration_ms", first.json()["meta"])

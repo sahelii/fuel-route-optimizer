@@ -130,3 +130,12 @@ VEHICLE_MAX_RANGE_MILES = 500
 VEHICLE_MPG = 10
 FUEL_CORRIDOR_MILES = 10
 ROUTE_SAMPLE_EVERY_MILES = 5
+
+# In-process cache for identical start/finish pairs (skips repeat OSRM calls).
+CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+        'LOCATION': 'fuel-route-optimizer',
+        'TIMEOUT': 3600,
+    }
+}
