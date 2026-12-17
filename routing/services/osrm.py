@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import requests
@@ -64,45 +65,33 @@ def get_driving_route(
     except ValueError as exc:
         raise RoutingError("Routing service returned invalid JSON.") from exc
 
-    if payload.get("code") != "Ok" or not payload.get("routes"):
+    if not isinstance(payload, dict):
+        raise RoutingError("Routing service returned a non-object JSON payload.")
+
+    routes = payload.get("routes")
+    if payload.get("code") != "Ok" or not isinstance(routes, list) or not routes:
         message = payload.get("message") or payload.get("code") or "NoRoute"
         raise RoutingError(f"Could not find a driving route ({message}).")
 
-    route = payload["routes"][0]
+    route = routes[0]
     if not isinstance(route, dict):
         raise RoutingError("Routing service returned a malformed route object.")
 
-    geometry = route.get("geometry") or {}
+    geometry = route.get("geometry")
     if not isinstance(geometry, dict):
         raise RoutingError("Routing service returned malformed route geometry.")
 
-    coords = geometry.get("coordinates") or []
+    coords = geometry.get("coordinates")
     if not isinstance(coords, list) or not coords:
         raise RoutingError("Routing service returned a route without geometry.")
 
-    cleaned_coords: list[list[float]] = []
-    for point in coords:
-        if not isinstance(point, (list, tuple)) or len(point) < 2:
-            raise RoutingError("Routing service returned invalid geometry coordinates.")
-        try:
-            lon = float(point[0])
-            lat = float(point[1])
-        except (TypeError, ValueError) as exc:
-            raise RoutingError(
-                "Routing service returned non-numeric geometry coordinates."
-            ) from exc
-        cleaned_coords.append([lon, lat])
+    cleaned_coords = [_parse_lon_lat(point) for point in coords]
 
-    try:
-        distance_meters = float(route["distance"])
-        duration_seconds = float(route.get("duration") or 0.0)
-    except (KeyError, TypeError, ValueError) as exc:
-        raise RoutingError(
-            "Routing service returned a route without a valid distance/duration."
-        ) from exc
-
-    if distance_meters < 0 or duration_seconds < 0:
-        raise RoutingError("Routing service returned negative distance or duration.")
+    distance_meters = _parse_nonnegative_finite(route.get("distance"), "distance")
+    duration_raw = route.get("duration", 0.0)
+    if duration_raw is None:
+        duration_raw = 0.0
+    duration_seconds = _parse_nonnegative_finite(duration_raw, "duration")
 
     distance_miles = distance_meters / METERS_PER_MILE
     map_url = _build_map_url(start_lat, start_lon, end_lat, end_lon, cleaned_coords)
@@ -115,6 +104,43 @@ def get_driving_route(
     )
 
 
+def _parse_lon_lat(point: object) -> list[float]:
+    if not isinstance(point, (list, tuple)) or len(point) < 2:
+        raise RoutingError("Routing service returned invalid geometry coordinates.")
+    try:
+        lon = float(point[0])
+        lat = float(point[1])
+    except (TypeError, ValueError) as exc:
+        raise RoutingError(
+            "Routing service returned non-numeric geometry coordinates."
+        ) from exc
+    if not math.isfinite(lon) or not math.isfinite(lat):
+        raise RoutingError("Routing service returned non-finite geometry coordinates.")
+    if not (-180.0 <= lon <= 180.0 and -90.0 <= lat <= 90.0):
+        raise RoutingError(
+            "Routing service returned geometry coordinates outside lon/lat bounds."
+        )
+    return [lon, lat]
+
+
+def _parse_nonnegative_finite(value: object, field_name: str) -> float:
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError) as exc:
+        raise RoutingError(
+            f"Routing service returned a route without a valid {field_name}."
+        ) from exc
+    if not math.isfinite(number):
+        raise RoutingError(
+            f"Routing service returned a non-finite {field_name}."
+        )
+    if number < 0:
+        raise RoutingError(
+            f"Routing service returned a negative {field_name}."
+        )
+    return number
+
+
 def _build_map_url(
     start_lat: float,
     start_lon: float,
@@ -123,11 +149,14 @@ def _build_map_url(
     geometry_coordinates: list[list[float]],
 ) -> str:
     """OpenStreetMap link centered on the route with start/end markers."""
-    lats = [start_lat, end_lat] + [c[1] for c in geometry_coordinates[:: max(len(geometry_coordinates) // 20, 1)]]
-    lons = [start_lon, end_lon] + [c[0] for c in geometry_coordinates[:: max(len(geometry_coordinates) // 20, 1)]]
+    lats = [start_lat, end_lat] + [
+        c[1] for c in geometry_coordinates[:: max(len(geometry_coordinates) // 20, 1)]
+    ]
+    lons = [start_lon, end_lon] + [
+        c[0] for c in geometry_coordinates[:: max(len(geometry_coordinates) // 20, 1)]
+    ]
     south, north = min(lats), max(lats)
     west, east = min(lons), max(lons)
-    # Small padding so markers aren't on the map edge.
     pad_lat = max((north - south) * 0.08, 0.15)
     pad_lon = max((east - west) * 0.08, 0.15)
 
