@@ -86,9 +86,10 @@
   <script>
     const trip = {{ trip_json|safe }};
     const map = L.map('map');
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    // Free basemap with no API key (OSM.org and CARTO both block/require keys for apps).
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
       maxZoom: 18,
-      attribution: '&copy; OpenStreetMap'
+      attribution: 'Tiles &copy; Esri &mdash; Source: Esri, OpenStreetMap contributors'
     }).addTo(map);
 
     const latLngs = trip.route.geometry.coordinates.map(([lon, lat]) => [lat, lon]);
