@@ -1,3 +1,4 @@
+import random
 from decimal import Decimal
 
 from django.test import SimpleTestCase, TestCase
@@ -8,6 +9,7 @@ from routing.services.fuel import (
     _stations_in_mile_window,
     can_reach_destination,
     plan_fuel_stops,
+    precompute_stations_reaching_destination,
 )
 
 
@@ -176,6 +178,64 @@ class FuelPlannerTests(SimpleTestCase):
         self.assertEqual(plan.assumptions["station_geocode_precision"], "city")
         self.assertTrue(plan.assumptions["starts_with_full_tank"])
         self.assertFalse(plan.assumptions["globally_optimal"])
+
+    def test_rejects_non_positive_mpg_and_range(self):
+        stations = [_station(100, "2.50", 1)]
+        with self.assertRaises(ValueError):
+            plan_fuel_stops(stations, total_distance_miles=200, max_range_miles=500, mpg=0)
+        with self.assertRaises(ValueError):
+            plan_fuel_stops(stations, total_distance_miles=200, max_range_miles=500, mpg=-5)
+        with self.assertRaises(ValueError):
+            plan_fuel_stops(stations, total_distance_miles=200, max_range_miles=0, mpg=10)
+        with self.assertRaises(ValueError):
+            plan_fuel_stops(stations, total_distance_miles=-1, max_range_miles=500, mpg=10)
+
+    def test_recommend_falls_back_when_no_station_in_initial_range(self):
+        # Short trip, but the only corridor station is beyond the first tank.
+        stations = [_station(600, "2.10", 1), _station(700, "3.50", 2)]
+        plan = plan_fuel_stops(
+            stations, total_distance_miles=200, max_range_miles=500, mpg=10
+        )
+        self.assertEqual(plan.stops, [])
+        self.assertEqual(plan.total_cost_usd, 0.0)
+        self.assertIsNotNone(plan.recommended_station)
+        self.assertEqual(plan.recommended_station.opis_id, 1)
+        self.assertTrue(plan.assumptions["recommended_used_beyond_range_fallback"])
+        self.assertAlmostEqual(plan.estimated_trip_fuel_cost_usd, 20.0 * 2.10, places=2)
+
+    def test_recommend_none_when_no_stations(self):
+        plan = plan_fuel_stops([], total_distance_miles=200, max_range_miles=500, mpg=10)
+        self.assertIsNone(plan.recommended_station)
+        self.assertIsNone(plan.estimated_trip_fuel_cost_usd)
+        self.assertFalse(plan.assumptions["recommended_used_beyond_range_fallback"])
+
+    def test_precompute_matches_can_reach_reference(self):
+        rng = random.Random(42)
+        for _ in range(40):
+            n = rng.randint(0, 35)
+            miles = sorted(
+                {round(rng.uniform(5.0, 1800.0), 2) for _ in range(n)}
+            )
+            stations = [_station(m, "3.00", i + 1) for i, m in enumerate(miles)]
+            dest = round(rng.uniform(50.0, 2200.0), 2)
+            max_range = round(rng.uniform(40.0, 550.0), 2)
+            pre = precompute_stations_reaching_destination(stations, dest, max_range)
+            for station in stations:
+                expected = can_reach_destination(
+                    station.distance_along_route_miles,
+                    miles,
+                    dest,
+                    max_range,
+                )
+                actual = station.station_id in pre
+                self.assertEqual(
+                    actual,
+                    expected,
+                    msg=(
+                        f"mismatch at mile={station.distance_along_route_miles} "
+                        f"dest={dest} range={max_range} miles={miles}"
+                    ),
+                )
 
 
 class HealthEndpointTests(TestCase):

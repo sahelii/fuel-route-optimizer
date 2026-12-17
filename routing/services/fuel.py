@@ -174,6 +174,13 @@ def plan_fuel_stops(
     miles_per_gallon = float(
         mpg if mpg is not None else getattr(settings, "VEHICLE_MPG", 10)
     )
+    if total_distance_miles < 0:
+        raise ValueError("total_distance_miles cannot be negative.")
+    if max_range <= 0:
+        raise ValueError("max_range_miles must be positive.")
+    if miles_per_gallon <= 0:
+        raise ValueError("mpg must be positive.")
+
     tank_capacity_gallons = max_range / miles_per_gallon
     gallons_consumed = (
         0.0 if total_distance_miles <= 0 else total_distance_miles / miles_per_gallon
@@ -256,7 +263,7 @@ def plan_fuel_stops(
         position = chosen.distance_along_route_miles
 
     # Final leg: no pump purchase — fuel is already in the tank.
-    recommended = _cheapest_station(stations, max_range)
+    recommended, used_beyond_range_fallback = _cheapest_station(stations, max_range)
     estimated = None
     if recommended is not None:
         estimated = round(gallons_consumed * float(recommended.retail_price), 2)
@@ -267,6 +274,7 @@ def plan_fuel_stops(
         "globally_optimal": False,
         "required_stops": len(stops),
         "final_leg_purchased": False,
+        "recommended_used_beyond_range_fallback": used_beyond_range_fallback,
         "note": (
             "total_cost_usd is actual pump spend after departure. "
             "The final leg is not an extra purchase. "
@@ -386,7 +394,7 @@ def _short_trip_plan(
     estimated_trip_fuel_cost_usd = what-if cost if all consumed fuel were priced
     at the cheapest on-route station (not actual spend).
     """
-    recommended = _cheapest_station(stations, max_range)
+    recommended, used_beyond_range_fallback = _cheapest_station(stations, max_range)
     estimated = None
     recommended_stop = None
     if recommended is not None:
@@ -396,6 +404,19 @@ def _short_trip_plan(
             gallons_consumed,
             gallons_consumed * float(recommended.retail_price),
         )
+
+    note = (
+        "Trip fits in the starting full tank, so actual pump spend is $0. "
+        "estimated_trip_fuel_cost_usd (if present) prices gallons_consumed "
+        "at the cheapest on-route station as a hypothetical reference only."
+    )
+    if used_beyond_range_fallback:
+        note += (
+            " No station lay within the initial tank range; recommendation "
+            "fell back to the cheapest station anywhere on the corridor."
+        )
+    elif recommended is None:
+        note += " No on-route stations were available for a price estimate."
 
     return FuelPlan(
         stops=[],  # no required stops
@@ -412,11 +433,8 @@ def _short_trip_plan(
             "optimization": "feasibility_aware_greedy",
             "globally_optimal": False,
             "required_stops": 0,
-            "note": (
-                "Trip fits in the starting full tank, so actual pump spend is $0. "
-                "estimated_trip_fuel_cost_usd (if present) prices gallons_consumed "
-                "at the cheapest on-route station as a hypothetical reference only."
-            ),
+            "recommended_used_beyond_range_fallback": used_beyond_range_fallback,
+            "note": note,
         },
     )
 
@@ -453,12 +471,28 @@ def _base_assumptions(max_range: float, mpg: float, tank_capacity_gallons: float
 def _cheapest_station(
     stations: list[RouteStation],
     max_range: float,
-) -> RouteStation | None:
+) -> tuple[RouteStation | None, bool]:
+    """
+    Pick a reference station for estimated trip fuel cost.
+
+    Prefer the cheapest station within the initial tank range (0, max_range].
+    If none exist there, fall back to the cheapest station anywhere on the
+    corridor list and set the fallback flag to True.
+    """
     if not stations:
-        return None
-    reachable = [s for s in stations if 0 < s.distance_along_route_miles <= max_range + 1e-9]
-    pool = reachable or list(stations)
-    return min(pool, key=lambda s: (float(s.retail_price), s.distance_along_route_miles))
+        return None, False
+    within_range = [
+        s for s in stations if 0 < s.distance_along_route_miles <= max_range + 1e-9
+    ]
+    if within_range:
+        return (
+            min(within_range, key=lambda s: (float(s.retail_price), s.distance_along_route_miles)),
+            False,
+        )
+    return (
+        min(stations, key=lambda s: (float(s.retail_price), s.distance_along_route_miles)),
+        True,
+    )
 
 
 def _choose_next_stop(candidates: list[RouteStation]) -> RouteStation:
