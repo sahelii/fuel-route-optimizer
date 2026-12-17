@@ -207,6 +207,11 @@ def plan_fuel_stops(
             assumptions=assumptions,
         )
 
+    # One O(n) backward pass → O(1) lookup per candidate (avoids O(k·n) re-scans).
+    stations_reaching_dest = precompute_stations_reaching_destination(
+        stations, total_distance_miles, max_range
+    )
+
     stops: list[FuelStop] = []
     position = 0.0
     fuel_miles = max_range  # full tank at departure — already owned, not a purchase
@@ -231,19 +236,13 @@ def plan_fuel_stops(
                 "no fuel station is reachable before the tank is empty."
             )
 
-        # Only stop where a path to the destination still exists after refill.
-        feasible = [
-            s
-            for s in reachable
-            if can_reach_destination(
-                s.distance_along_route_miles,
-                station_miles,
-                total_distance_miles,
-                max_range,
+        feasible = [s for s in reachable if s.station_id in stations_reaching_dest]
+        if not feasible:
+            raise FuelPlanningError(
+                "No reachable fuel station provides a feasible "
+                "path to the destination."
             )
-        ]
-        pool = feasible or reachable
-        chosen = _choose_next_stop(pool)
+        chosen = _choose_next_stop(feasible)
 
         miles_driven = chosen.distance_along_route_miles - position
         gallons = min(miles_driven / miles_per_gallon, tank_capacity_gallons)
@@ -298,6 +297,33 @@ def plan_fuel_stops(
     )
 
 
+def precompute_stations_reaching_destination(
+    stations: list[RouteStation],
+    destination_miles: float,
+    max_range: float,
+) -> set[int]:
+    """
+    Station IDs from which the destination is reachable with full refills.
+
+    Single O(n) right-to-left pass (deque of "good" landing stations). After this,
+    each candidate check is O(1) — filtering k reachable stops is O(k), not O(k·n).
+    """
+    from collections import deque
+
+    miles = [s.distance_along_route_miles for s in stations]
+    n = len(miles)
+    good: deque[int] = deque()
+    reaching: set[int] = set()
+
+    for i in range(n - 1, -1, -1):
+        while good and miles[good[-1]] > miles[i] + max_range + 1e-9:
+            good.pop()
+        if miles[i] + max_range >= destination_miles - 1e-9 or good:
+            reaching.add(stations[i].station_id)
+            good.appendleft(i)
+    return reaching
+
+
 def can_reach_destination(
     position: float,
     station_miles_sorted: list[float],
@@ -305,11 +331,10 @@ def can_reach_destination(
     max_range: float,
 ) -> bool:
     """
-    O(n) jump-game reachability on a line.
+    O(n) jump-game from an arbitrary position (used in unit tests / ad-hoc checks).
 
-    From `position` with a full tank, you may travel up to `max_range` miles.
-    Landing on a station refills to full. Returns whether `destination_miles`
-    is reachable. Linear scan — safe with thousands of corridor stations.
+    Planning uses `precompute_stations_reaching_destination` once instead of
+    calling this per candidate (which would be O(k·n) overall).
     """
     if position + max_range >= destination_miles - 1e-9:
         return True
@@ -402,9 +427,10 @@ def _base_assumptions(max_range: float, mpg: float, tank_capacity_gallons: float
             "estimated_trip_fuel_cost_usd is a separate hypothetical reference."
         ),
         "algorithm": (
-            "Feasibility-aware greedy — NOT globally optimal. Among reachable "
-            "stations from which the destination remains reachable (O(n) jump "
-            "check), pick cheapest; ties → farthest."
+            "Feasibility-aware greedy — NOT globally optimal. Precompute which "
+            "stations can reach the destination in one O(n) pass, then among "
+            "currently reachable feasible stations pick cheapest; ties → farthest. "
+            "Overall planning is O(n + stops·k), not a claim that every step is O(n)."
         ),
     }
 

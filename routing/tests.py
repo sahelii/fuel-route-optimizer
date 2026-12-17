@@ -97,6 +97,20 @@ class FuelPlannerTests(SimpleTestCase):
         with self.assertRaises(FuelPlanningError):
             plan_fuel_stops(stations, total_distance_miles=900, max_range_miles=500, mpg=10)
 
+    def test_reachable_but_not_future_feasible_raises(self):
+        """
+        Stations are reachable with the current tank, but none can still reach
+        the destination afterward — must error, not fall back to an unsafe stop.
+        """
+        stations = [
+            _station(100, "1.00", 1),
+            _station(400, "2.00", 2),
+            # Gap after 400: 400+500=900 < 1000, and no bridging station.
+        ]
+        with self.assertRaises(FuelPlanningError) as ctx:
+            plan_fuel_stops(stations, total_distance_miles=1000, max_range_miles=500, mpg=10)
+        self.assertIn("feasible", str(ctx.exception).lower())
+
     def test_can_reach_destination_is_linear_jump_game(self):
         miles = [100.0, 400.0, 700.0]
         self.assertTrue(can_reach_destination(0.0, miles, 900.0, 500.0))
