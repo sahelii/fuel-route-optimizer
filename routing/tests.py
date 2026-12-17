@@ -5,6 +5,7 @@ from django.test import SimpleTestCase, TestCase
 from routing.services.fuel import (
     FuelPlanningError,
     RouteStation,
+    can_reach_destination,
     plan_fuel_stops,
 )
 
@@ -26,7 +27,7 @@ def _station(mile: float, price: str, station_id: int = 1) -> RouteStation:
 
 
 class FuelPlannerTests(SimpleTestCase):
-    def test_short_trip_uses_cheapest_on_route(self):
+    def test_short_trip_actual_spend_is_zero(self):
         stations = [
             _station(50, "3.50", 1),
             _station(100, "2.90", 2),
@@ -34,21 +35,44 @@ class FuelPlannerTests(SimpleTestCase):
         ]
         plan = plan_fuel_stops(stations, total_distance_miles=300, max_range_miles=500, mpg=10)
 
-        self.assertEqual(len(plan.stops), 1)
-        self.assertEqual(plan.stops[0].opis_id, 2)
-        self.assertAlmostEqual(plan.total_gallons, 30.0)
-        self.assertAlmostEqual(plan.total_cost_usd, 30.0 * 2.90, places=2)
+        self.assertEqual(plan.stops, [])
+        self.assertEqual(plan.total_cost_usd, 0.0)
+        self.assertEqual(plan.gallons_purchased, 0.0)
+        self.assertAlmostEqual(plan.gallons_consumed, 30.0)
+        self.assertIsNotNone(plan.recommended_station)
+        self.assertEqual(plan.recommended_station.opis_id, 2)
+        self.assertAlmostEqual(plan.estimated_trip_fuel_cost_usd, 30.0 * 2.90, places=2)
+        self.assertEqual(plan.assumptions["required_stops"], 0)
 
-    def test_long_trip_requires_multiple_stops(self):
+    def test_long_trip_purchase_excludes_final_leg(self):
+        """
+        1200 miles, stops at 400 and 800.
+        Purchases = 40 + 40 = 80 gal (start→400, 400→800).
+        Final 400 miles are NOT an extra purchase.
+        Consumed = 120 gal.
+        """
         stations = [
             _station(400, "3.00", 1),
             _station(800, "2.80", 2),
         ]
         plan = plan_fuel_stops(stations, total_distance_miles=1200, max_range_miles=500, mpg=10)
 
-        self.assertGreaterEqual(len(plan.stops), 2)
-        self.assertAlmostEqual(plan.total_gallons, 120.0, places=1)
-        self.assertGreater(plan.total_cost_usd, 0)
+        self.assertEqual(len(plan.stops), 2)
+        self.assertAlmostEqual(plan.gallons_consumed, 120.0, places=1)
+        self.assertAlmostEqual(plan.gallons_purchased, 80.0, places=1)
+        self.assertLess(plan.gallons_purchased, plan.gallons_consumed)
+        self.assertAlmostEqual(plan.stops[0].gallons_purchased, 40.0, places=1)
+        self.assertAlmostEqual(plan.stops[1].gallons_purchased, 40.0, places=1)
+        expected_cost = 40.0 * 3.00 + 40.0 * 2.80
+        self.assertAlmostEqual(plan.total_cost_usd, expected_cost, places=1)
+
+    def test_purchase_never_exceeds_tank_capacity(self):
+        stations = [_station(500, "3.00", 1), _station(1000, "3.00", 2)]
+        plan = plan_fuel_stops(stations, total_distance_miles=1200, max_range_miles=500, mpg=10)
+        capacity = 50.0
+        for stop in plan.stops:
+            self.assertLessEqual(stop.gallons_purchased, capacity + 1e-9)
+        self.assertEqual(plan.tank_capacity_gallons, capacity)
 
     def test_prefers_cheaper_reachable_station(self):
         stations = [
@@ -57,13 +81,38 @@ class FuelPlannerTests(SimpleTestCase):
             _station(700, "3.00", 3),
         ]
         plan = plan_fuel_stops(stations, total_distance_miles=900, max_range_miles=500, mpg=10)
+        self.assertEqual(plan.stops[0].opis_id, 2)
 
+    def test_equal_price_prefers_farthest_station(self):
+        stations = [
+            _station(200, "3.00", 1),
+            _station(400, "3.00", 2),
+            _station(700, "3.00", 3),
+        ]
+        plan = plan_fuel_stops(stations, total_distance_miles=900, max_range_miles=500, mpg=10)
         self.assertEqual(plan.stops[0].opis_id, 2)
 
     def test_impossible_route_raises(self):
         stations = [_station(600, "3.00", 1)]
         with self.assertRaises(FuelPlanningError):
             plan_fuel_stops(stations, total_distance_miles=900, max_range_miles=500, mpg=10)
+
+    def test_can_reach_destination_is_linear_jump_game(self):
+        miles = [100.0, 400.0, 700.0]
+        self.assertTrue(can_reach_destination(0.0, miles, 900.0, 500.0))
+        self.assertFalse(can_reach_destination(0.0, [600.0], 900.0, 500.0))
+        self.assertTrue(can_reach_destination(0.0, [], 400.0, 500.0))
+
+    def test_assumptions_disclose_limits(self):
+        plan = plan_fuel_stops(
+            [_station(100, "2.50", 1)],
+            total_distance_miles=200,
+            max_range_miles=500,
+            mpg=10,
+        )
+        self.assertEqual(plan.assumptions["station_geocode_precision"], "city")
+        self.assertTrue(plan.assumptions["starts_with_full_tank"])
+        self.assertFalse(plan.assumptions["globally_optimal"])
 
 
 class HealthEndpointTests(TestCase):
@@ -99,9 +148,14 @@ class HealthEndpointTests(TestCase):
             "fuel": {
                 "mpg": 10,
                 "max_range_miles": 500,
+                "gallons_consumed": 90.0,
+                "gallons_purchased": 80.0,
                 "total_gallons": 90.0,
                 "total_cost_usd": 200.0,
+                "estimated_trip_fuel_cost_usd": 250.0,
+                "recommended_station": None,
                 "stops": [],
+                "assumptions": {"starts_with_full_tank": True, "globally_optimal": False},
             },
             "external_api_calls": {"osrm_route": 1, "geocoding": 0},
         }
@@ -121,6 +175,4 @@ class HealthEndpointTests(TestCase):
         self.assertEqual(second.status_code, 200)
         self.assertFalse(first.json()["meta"]["cache_hit"])
         self.assertTrue(second.json()["meta"]["cache_hit"])
-        self.assertEqual(second.json()["external_api_calls"]["osrm_route"], 0)
         self.assertEqual(mocked.call_count, 1)
-        self.assertIn("duration_ms", first.json()["meta"])

@@ -114,11 +114,17 @@ Interactive map: route line + start/finish + fuel stops. Open in a browser (also
 
 ## Assumptions
 
-- Vehicle starts with a **full tank** (500 miles)
-- Tank is refilled at each selected stop
-- Station coordinates are **city-level** approximations from the CSV city/state (not street precision)
-- Only stations within ~**10 miles** of the route are considered
-- Canadian / ungeocoded CSV rows are ignored for routing
+Returned on every response under `fuel.assumptions`:
+
+- **Feasibility-aware greedy — not globally optimal** (`globally_optimal: false`)
+- Starts with a **full tank** (already owned — not a purchase)
+- `total_cost_usd` = **actual pump spend**; short trips can be **$0**
+- `estimated_trip_fuel_cost_usd` = hypothetical reference only
+- Purchases capped at tank capacity; **final leg is not an extra purchase**
+- Station coordinates are **city-level** (CSV has no lat/lon)
+- Reachability check is **O(n)** (jump game), not exponential DFS
+
+See [DESIGN.md](DESIGN.md).
 
 ## Helper commands
 

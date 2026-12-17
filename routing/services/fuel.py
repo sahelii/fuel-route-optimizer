@@ -1,8 +1,13 @@
-"""Cost-effective fuel stop selection along a route."""
+"""Feasibility-aware greedy fuel-stop selection along a route.
+
+Not globally optimal: among currently reachable *feasible* stations we pick the
+cheapest (ties → farthest). A slightly pricier stop now can sometimes unlock a
+cheaper sequence later; we document that trade-off instead of claiming optimality.
+"""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from decimal import Decimal
 
 from django.conf import settings
@@ -41,15 +46,30 @@ class FuelStop:
     detour_miles: float
     gallons_purchased: float
     cost_usd: float
+    geocode_precision: str = "city"
 
 
 @dataclass(frozen=True)
 class FuelPlan:
+    """
+    total_cost_usd = actual pump spend after departure (can be 0).
+    estimated_trip_fuel_cost_usd = optional what-if priced at a recommended station.
+    """
+
     stops: list[FuelStop]
     total_cost_usd: float
-    total_gallons: float
+    estimated_trip_fuel_cost_usd: float | None
+    recommended_station: FuelStop | None
+    gallons_consumed: float
+    gallons_purchased: float
+    tank_capacity_gallons: float
     max_range_miles: float
     mpg: float
+    assumptions: dict
+
+    @property
+    def total_gallons(self) -> float:
+        return self.gallons_consumed
 
 
 class FuelPlanningError(Exception):
@@ -61,11 +81,7 @@ def find_stations_near_route(
     *,
     corridor_miles: float | None = None,
 ) -> list[RouteStation]:
-    """
-    Load geocoded stations in the route bounding box and keep those near the polyline.
-
-    All work is local DB + geometry — no extra map/routing API calls.
-    """
+    """Keep stations near the route polyline (city-level coordinates)."""
     if len(route_points) < 2:
         return []
 
@@ -75,7 +91,6 @@ def find_stations_near_route(
 
     lats = [p.latitude for p in route_points]
     lons = [p.longitude for p in route_points]
-    # ~69 miles per degree latitude; longitude scaled roughly at mid-lat.
     pad_deg = (corridor + 15.0) / 69.0
     mid_lat = (min(lats) + max(lats)) / 2.0
     lon_pad = pad_deg / max(math_cos_lat(mid_lat), 0.2)
@@ -126,7 +141,6 @@ def find_stations_near_route(
             )
         )
 
-    # One stop per OPIS id / near duplicate city price: keep cheapest at similar mile marker.
     nearby.sort(key=lambda s: (s.distance_along_route_miles, float(s.retail_price)))
     return _dedupe_nearby_stations(nearby)
 
@@ -139,14 +153,17 @@ def plan_fuel_stops(
     mpg: float | None = None,
 ) -> FuelPlan:
     """
-    Choose cost-effective fuel stops under a fixed vehicle range.
+    Feasibility-aware greedy planner.
 
-    Assumptions:
-    - Vehicle starts with a full tank.
-    - Each selected stop refills the tank to full.
-    - Gallons purchased at a stop = miles driven since previous fill / mpg.
-    - Final leg to the destination uses fuel already in the tank (no purchase
-      counted at the destination unless a stop is required earlier).
+    Pump accounting (starts with a full tank already owned):
+    - Drive using fuel already in the tank until a required stop.
+    - At each required stop, purchase only the gallons burned since the previous
+      fill, capped at tank capacity. That is a real pump purchase.
+    - After the last stop, drive to the destination on fuel already in the tank
+      — no additional purchase (final leg is NOT billed as a new purchase).
+
+    Therefore gallons_purchased can be less than gallons_consumed; the gap is
+    covered by the starting tank (net of whatever remains at arrival).
     """
     max_range = float(
         max_range_miles
@@ -156,26 +173,48 @@ def plan_fuel_stops(
     miles_per_gallon = float(
         mpg if mpg is not None else getattr(settings, "VEHICLE_MPG", 10)
     )
+    tank_capacity_gallons = max_range / miles_per_gallon
+    gallons_consumed = (
+        0.0 if total_distance_miles <= 0 else total_distance_miles / miles_per_gallon
+    )
+    assumptions = _base_assumptions(max_range, miles_per_gallon, tank_capacity_gallons)
+
     if total_distance_miles <= 0:
-        return FuelPlan([], 0.0, 0.0, max_range, miles_per_gallon)
+        return FuelPlan(
+            stops=[],
+            total_cost_usd=0.0,
+            estimated_trip_fuel_cost_usd=None,
+            recommended_station=None,
+            gallons_consumed=0.0,
+            gallons_purchased=0.0,
+            tank_capacity_gallons=tank_capacity_gallons,
+            max_range_miles=max_range,
+            mpg=miles_per_gallon,
+            assumptions=assumptions,
+        )
 
-    # If the whole trip fits in one tank, buy all fuel conceptually at the cheapest
-    # on-route station when available; otherwise report fuel needed with $0 stops
-    # and a note via empty stops (total still computed from average... better: use
-    # cheapest station in corridor if any, else estimate is not possible without price).
     stations = sorted(candidates, key=lambda s: s.distance_along_route_miles)
+    station_miles = [s.distance_along_route_miles for s in stations]
 
+    # --- Short trip: starting full tank covers the whole distance ---
     if total_distance_miles <= max_range:
-        return _single_tank_plan(stations, total_distance_miles, max_range, miles_per_gallon)
+        return _short_trip_plan(
+            stations,
+            gallons_consumed=gallons_consumed,
+            max_range=max_range,
+            mpg=miles_per_gallon,
+            tank_capacity_gallons=tank_capacity_gallons,
+            assumptions=assumptions,
+        )
 
     stops: list[FuelStop] = []
     position = 0.0
-    fuel_miles = max_range
+    fuel_miles = max_range  # full tank at departure — already owned, not a purchase
     total_cost = 0.0
-    total_gallons = 0.0
+    gallons_purchased = 0.0
     safety = 0
 
-    while position + fuel_miles < total_distance_miles:
+    while position + fuel_miles < total_distance_miles - 1e-6:
         safety += 1
         if safety > 10_000:
             raise FuelPlanningError("Fuel planner failed to converge.")
@@ -184,136 +223,226 @@ def plan_fuel_stops(
         reachable = [
             s
             for s in stations
-            if position < s.distance_along_route_miles <= reach
+            if position < s.distance_along_route_miles <= reach + 1e-9
         ]
         if not reachable:
             raise FuelPlanningError(
                 "Cannot complete the trip with a 500-mile range: "
                 "no fuel station is reachable before the tank is empty."
             )
-        reachable.sort(key=lambda s: s.distance_along_route_miles)
 
-        chosen = _choose_next_stop(reachable, reach)
+        # Only stop where a path to the destination still exists after refill.
+        feasible = [
+            s
+            for s in reachable
+            if can_reach_destination(
+                s.distance_along_route_miles,
+                station_miles,
+                total_distance_miles,
+                max_range,
+            )
+        ]
+        pool = feasible or reachable
+        chosen = _choose_next_stop(pool)
+
         miles_driven = chosen.distance_along_route_miles - position
-        gallons = miles_driven / miles_per_gallon
+        gallons = min(miles_driven / miles_per_gallon, tank_capacity_gallons)
         cost = gallons * float(chosen.retail_price)
 
-        stops.append(
-            FuelStop(
-                station_id=chosen.station_id,
-                opis_id=chosen.opis_id,
-                name=chosen.name,
-                address=chosen.address,
-                city=chosen.city,
-                state=chosen.state,
-                retail_price=round(float(chosen.retail_price), 5),
-                latitude=chosen.latitude,
-                longitude=chosen.longitude,
-                distance_along_route_miles=round(chosen.distance_along_route_miles, 2),
-                detour_miles=chosen.detour_miles,
-                gallons_purchased=round(gallons, 2),
-                cost_usd=round(cost, 2),
-            )
-        )
+        stops.append(_to_fuel_stop(chosen, gallons, cost))
         total_cost += cost
-        total_gallons += gallons
+        gallons_purchased += gallons
+        # Refill to full for range; purchase above already equals burn since last fill.
         fuel_miles = max_range
         position = chosen.distance_along_route_miles
 
-    # Fuel consumed on the final leg was purchased at the last stop (or initial tank).
-    # Charge the remaining trip distance against the last fill price when we stopped;
-    # if never stopped but somehow exited the loop, nothing left to charge.
-    remaining = total_distance_miles - position
-    if remaining > 1e-6 and stops:
-        gallons = remaining / miles_per_gallon
-        price = stops[-1].retail_price
-        cost = gallons * price
-        # Fold final leg gallons into the last stop purchase for a coherent total.
-        last = stops[-1]
-        stops[-1] = FuelStop(
-            station_id=last.station_id,
-            opis_id=last.opis_id,
-            name=last.name,
-            address=last.address,
-            city=last.city,
-            state=last.state,
-            retail_price=last.retail_price,
-            latitude=last.latitude,
-            longitude=last.longitude,
-            distance_along_route_miles=last.distance_along_route_miles,
-            detour_miles=last.detour_miles,
-            gallons_purchased=round(last.gallons_purchased + gallons, 2),
-            cost_usd=round(last.cost_usd + cost, 2),
-        )
-        total_cost += cost
-        total_gallons += gallons
-    elif remaining > 1e-6 and not stops:
-        # Started full and never stopped — initial tank covers the trip.
-        # Still report gallons/cost using cheapest nearby station if present.
-        return _single_tank_plan(stations, total_distance_miles, max_range, miles_per_gallon)
+    # Final leg: no pump purchase — fuel is already in the tank.
+    recommended = _cheapest_station(stations, max_range)
+    estimated = None
+    if recommended is not None:
+        estimated = round(gallons_consumed * float(recommended.retail_price), 2)
+
+    assumptions = {
+        **assumptions,
+        "optimization": "feasibility_aware_greedy",
+        "globally_optimal": False,
+        "required_stops": len(stops),
+        "final_leg_purchased": False,
+        "note": (
+            "total_cost_usd is actual pump spend after departure. "
+            "The final leg is not an extra purchase. "
+            "gallons_purchased may be less than gallons_consumed because the "
+            "trip starts with a full tank already owned."
+        ),
+    }
 
     return FuelPlan(
         stops=stops,
         total_cost_usd=round(total_cost, 2),
-        total_gallons=round(total_gallons, 2),
+        estimated_trip_fuel_cost_usd=estimated,
+        recommended_station=(
+            _to_fuel_stop(
+                recommended,
+                gallons_consumed,
+                gallons_consumed * float(recommended.retail_price),
+            )
+            if recommended is not None
+            else None
+        ),
+        gallons_consumed=round(gallons_consumed, 2),
+        gallons_purchased=round(gallons_purchased, 2),
+        tank_capacity_gallons=tank_capacity_gallons,
         max_range_miles=max_range,
         mpg=miles_per_gallon,
+        assumptions=assumptions,
     )
 
 
-def _single_tank_plan(
+def can_reach_destination(
+    position: float,
+    station_miles_sorted: list[float],
+    destination_miles: float,
+    max_range: float,
+) -> bool:
+    """
+    O(n) jump-game reachability on a line.
+
+    From `position` with a full tank, you may travel up to `max_range` miles.
+    Landing on a station refills to full. Returns whether `destination_miles`
+    is reachable. Linear scan — safe with thousands of corridor stations.
+    """
+    if position + max_range >= destination_miles - 1e-9:
+        return True
+
+    miles = [m for m in station_miles_sorted if m > position]
+    current_end = position + max_range
+    idx = 0
+    n = len(miles)
+
+    while current_end < destination_miles - 1e-9:
+        next_end = current_end
+        advanced = False
+        while idx < n and miles[idx] <= current_end + 1e-9:
+            next_end = max(next_end, miles[idx] + max_range)
+            idx += 1
+            advanced = True
+        if not advanced or next_end <= current_end + 1e-9:
+            return False
+        current_end = next_end
+    return True
+
+
+def _short_trip_plan(
     stations: list[RouteStation],
-    total_distance_miles: float,
+    *,
+    gallons_consumed: float,
     max_range: float,
     mpg: float,
+    tank_capacity_gallons: float,
+    assumptions: dict,
 ) -> FuelPlan:
-    gallons = total_distance_miles / mpg
+    """
+    No required pump stops: the starting full tank covers the trip.
+
+    total_cost_usd = 0 (actual money spent at pumps after departure).
+    estimated_trip_fuel_cost_usd = what-if cost if all consumed fuel were priced
+    at the cheapest on-route station (not actual spend).
+    """
+    recommended = _cheapest_station(stations, max_range)
+    estimated = None
+    recommended_stop = None
+    if recommended is not None:
+        estimated = round(gallons_consumed * float(recommended.retail_price), 2)
+        recommended_stop = _to_fuel_stop(
+            recommended,
+            gallons_consumed,
+            gallons_consumed * float(recommended.retail_price),
+        )
+
+    return FuelPlan(
+        stops=[],  # no required stops
+        total_cost_usd=0.0,  # actual pump spend
+        estimated_trip_fuel_cost_usd=estimated,
+        recommended_station=recommended_stop,
+        gallons_consumed=round(gallons_consumed, 2),
+        gallons_purchased=0.0,
+        tank_capacity_gallons=tank_capacity_gallons,
+        max_range_miles=max_range,
+        mpg=mpg,
+        assumptions={
+            **assumptions,
+            "optimization": "feasibility_aware_greedy",
+            "globally_optimal": False,
+            "required_stops": 0,
+            "note": (
+                "Trip fits in the starting full tank, so actual pump spend is $0. "
+                "estimated_trip_fuel_cost_usd (if present) prices gallons_consumed "
+                "at the cheapest on-route station as a hypothetical reference only."
+            ),
+        },
+    )
+
+
+def _base_assumptions(max_range: float, mpg: float, tank_capacity_gallons: float) -> dict:
+    return {
+        "starts_with_full_tank": True,
+        "max_range_miles": max_range,
+        "mpg": mpg,
+        "tank_capacity_gallons": tank_capacity_gallons,
+        "station_geocode_precision": "city",
+        "station_geocode_note": (
+            "CSV rows have no lat/lon; stations are placed at their city centroid. "
+            "Markers are approximate, not street-level exit locations."
+        ),
+        "cost_model": (
+            "total_cost_usd = actual gallons purchased at pumps after departure "
+            "(each refill = miles since last fill / mpg, capped at tank capacity). "
+            "Initial tank is already owned (not a purchase). Final leg after the "
+            "last stop is not an additional purchase. "
+            "estimated_trip_fuel_cost_usd is a separate hypothetical reference."
+        ),
+        "algorithm": (
+            "Feasibility-aware greedy — NOT globally optimal. Among reachable "
+            "stations from which the destination remains reachable (O(n) jump "
+            "check), pick cheapest; ties → farthest."
+        ),
+    }
+
+
+def _cheapest_station(
+    stations: list[RouteStation],
+    max_range: float,
+) -> RouteStation | None:
     if not stations:
-        # No priced stop on route; report gallons with unknown market price as 0 cost
-        # is misleading — use a clear zero-stop plan and let the API document it.
-        return FuelPlan([], 0.0, round(gallons, 2), max_range, mpg)
+        return None
+    reachable = [s for s in stations if 0 < s.distance_along_route_miles <= max_range + 1e-9]
+    pool = reachable or list(stations)
+    return min(pool, key=lambda s: (float(s.retail_price), s.distance_along_route_miles))
 
-    # Optional top-up at the cheapest on-route station (still within one tank).
-    best = min(stations, key=lambda s: (float(s.retail_price), s.distance_along_route_miles))
-    if best.distance_along_route_miles > max_range:
-        return FuelPlan([], 0.0, round(gallons, 2), max_range, mpg)
 
-    cost = gallons * float(best.retail_price)
-    stop = FuelStop(
-        station_id=best.station_id,
-        opis_id=best.opis_id,
-        name=best.name,
-        address=best.address,
-        city=best.city,
-        state=best.state,
-        retail_price=round(float(best.retail_price), 5),
-        latitude=best.latitude,
-        longitude=best.longitude,
-        distance_along_route_miles=round(best.distance_along_route_miles, 2),
-        detour_miles=best.detour_miles,
+def _choose_next_stop(candidates: list[RouteStation]) -> RouteStation:
+    min_price = min(float(s.retail_price) for s in candidates)
+    cheapest = [s for s in candidates if abs(float(s.retail_price) - min_price) < 1e-9]
+    return max(cheapest, key=lambda s: s.distance_along_route_miles)
+
+
+def _to_fuel_stop(station: RouteStation, gallons: float, cost: float) -> FuelStop:
+    return FuelStop(
+        station_id=station.station_id,
+        opis_id=station.opis_id,
+        name=station.name,
+        address=station.address,
+        city=station.city,
+        state=station.state,
+        retail_price=round(float(station.retail_price), 5),
+        latitude=station.latitude,
+        longitude=station.longitude,
+        distance_along_route_miles=round(station.distance_along_route_miles, 2),
+        detour_miles=station.detour_miles,
         gallons_purchased=round(gallons, 2),
         cost_usd=round(cost, 2),
+        geocode_precision="city",
     )
-    return FuelPlan([stop], round(cost, 2), round(gallons, 2), max_range, mpg)
-
-
-def _choose_next_stop(reachable: list[RouteStation], reach_miles: float) -> RouteStation:
-    """
-    Cost-aware greedy choice:
-
-    1. Prefer the cheapest station in range.
-    2. If several share that price, pick the farthest (covers more ground).
-    3. Bias slightly toward stations in the later part of the reach window so we
-       do not refuel earlier than necessary at the same price.
-    """
-    min_price = min(float(s.retail_price) for s in reachable)
-    cheapest = [s for s in reachable if float(s.retail_price) <= min_price + 1e-9]
-
-    # Among cheapest, prefer stops in the far half of remaining reach when possible.
-    far_threshold = reach_miles - (reach_miles - reachable[0].distance_along_route_miles) * 0.35
-    far_cheap = [s for s in cheapest if s.distance_along_route_miles >= far_threshold]
-    pool = far_cheap or cheapest
-    return max(pool, key=lambda s: s.distance_along_route_miles)
 
 
 def _nearest_route_point(
@@ -334,7 +463,6 @@ def _nearest_route_point(
 
 
 def _dedupe_nearby_stations(stations: list[RouteStation]) -> list[RouteStation]:
-    """Keep the cheapest station when several sit within ~5 miles along the route."""
     if not stations:
         return []
     kept: list[RouteStation] = []
@@ -355,3 +483,9 @@ def math_cos_lat(lat: float) -> float:
     import math
 
     return math.cos(math.radians(lat))
+
+
+def fuel_stop_to_dict(stop: FuelStop | None) -> dict | None:
+    if stop is None:
+        return None
+    return asdict(stop)

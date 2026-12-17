@@ -1,64 +1,64 @@
 # Design notes
 
-Short notes for reviewers on why the system is shaped this way.
+## Accurate description of the fuel planner
 
-## Goals (from the assessment)
+**Feasibility-aware greedy fuel-stop optimisation — not globally optimal.**
 
-1. Fast responses
-2. Minimal calls to the free routing API (1 ideal)
-3. Cost-effective fuel stops under a 500-mile range
-4. Clear, maintainable Django code
+Among stations reachable with the current tank, we keep those from which the
+destination is still reachable (O(n) jump-game check), then pick the **cheapest**
+(ties → **farthest**).
 
-## Architecture
+A slightly more expensive stop now can sometimes unlock a cheaper sequence later.
+We do **not** search all sequences (DP). That is an intentional trade-off for this
+dataset and assessment scope.
 
-```
-Client (Postman / browser)
-  → Django view
-    → local geocode (us_cities.csv)
-    → 1× OSRM route call   [skipped on cache hit]
-    → SQLite station filter along corridor
-    → greedy fuel planner
-  → JSON + Leaflet map
-```
+## Cost model (pump spend vs estimate)
 
-## Why one OSRM call is enough
+| Field | Meaning |
+|-------|---------|
+| `total_cost_usd` | **Actual** money spent at pumps after departure |
+| `gallons_purchased` | Gallons bought at those pumps |
+| `gallons_consumed` | `distance / mpg` (physics) |
+| `estimated_trip_fuel_cost_usd` | Hypothetical reference only |
+| `recommended_station` | Cheapest on-route station (reference) |
 
-| Need | Solution | External calls |
-|------|----------|----------------|
-| Start/finish coordinates | Offline city CSV | 0 |
-| Driving route + geometry | OSRM `/route` once | 1 |
-| Station locations | Pre-geocoded at import time | 0 |
-| Fuel prices | Assessment CSV → SQLite | 0 |
-| Repeat same trip | LocMem response cache | 0 |
+### Starts with a full tank
 
-## Fuel strategy (cost-effective under range)
+- The initial tank is **already owned** → not counted as a purchase at departure.
+- At each **required** stop we purchase only `miles_since_last_fill / mpg`,
+  **capped at tank capacity** (`max_range / mpg`).
+- The **final leg** after the last stop is **not** an extra purchase (fuel is
+  already in the tank). So `gallons_purchased` can be **less than**
+  `gallons_consumed`; the gap is covered by the starting tank.
 
-Assumptions (documented in README):
+### Short trips (≤ 500 miles)
 
-- Start with a full tank (500 miles)
-- Only stations within ~10 miles of the route corridor
-- When a refill is required, choose the **cheapest reachable** station; on ties, choose the **farthest** (maximize ground covered at that price)
-- Refill accounting: gallons = miles since last fill / 10 MPG
+- `stops`: `[]` (no required stop)
+- `total_cost_usd`: **0**
+- `estimated_trip_fuel_cost_usd`: prices `gallons_consumed` at the cheapest
+  on-route station as a **what-if**, not actual spend
 
-This is a practical greedy policy for fixed tank capacity. A full DP over every station combination would be slower and, given city-level station coordinates, not meaningfully more “true” for this dataset.
+## Reachability complexity
 
-## Performance choices
+`can_reach_destination` is an **O(n)** forward jump scan over sorted station
+miles (not exponential DFS). Safe with thousands of corridor candidates.
 
-- Stations imported once (`load_fuel_stations`), not scraped per request
-- Bounding-box DB filter before corridor distance checks
-- Route geometry sampled (~every 5 miles) for corridor projection
-- Response cache for identical `start`/`finish`
-- API returns `meta.duration_ms` and `X-Cache` so speed is measurable in Postman
+## Station coordinates
 
-## Trade-offs
+CSV has **no lat/lon**. We use **city centroids**. Disclosed in
+`fuel.assumptions.station_geocode_precision = "city"`.
 
-- Station pins are **city-level**, not street-level (CSV has no lat/lon)
-- Public OSRM demo has no SLA; fine for an assessment, not production
-- Cache is process-local (LocMem); Redis would be the production upgrade
+## Why one OSRM call
 
-## What I’d do next in production
+| Need | Solution | Calls |
+|------|----------|-------|
+| Start/finish coords | Offline city CSV | 0 |
+| Route geometry | OSRM once | 1 |
+| Station prices/coords | SQLite preload | 0 |
+| Repeat trip | LocMem cache | 0 |
 
-- Redis cache + rate limits
-- Self-hosted OSRM or a commercial routing provider with SLA
-- Street-level geocoding of truck stops
-- Auth, observability, and load tests
+## Production next steps
+
+- Street-level geocode at import
+- PostgreSQL + Redis (Spotter stack)
+- Optional DP if coordinates become precise enough to justify it

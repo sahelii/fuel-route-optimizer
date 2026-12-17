@@ -11,6 +11,7 @@ from routing.services.fuel import (
     FuelPlan,
     FuelPlanningError,
     find_stations_near_route,
+    fuel_stop_to_dict,
     plan_fuel_stops,
 )
 from routing.services.geo import build_route_points, downsample_coordinates
@@ -48,9 +49,15 @@ class PlannedTrip:
             "fuel": {
                 "mpg": self.fuel.mpg,
                 "max_range_miles": self.fuel.max_range_miles,
-                "total_gallons": self.fuel.total_gallons,
+                "tank_capacity_gallons": self.fuel.tank_capacity_gallons,
+                "gallons_consumed": self.fuel.gallons_consumed,
+                "gallons_purchased": self.fuel.gallons_purchased,
+                "total_gallons": self.fuel.gallons_consumed,
                 "total_cost_usd": self.fuel.total_cost_usd,
+                "estimated_trip_fuel_cost_usd": self.fuel.estimated_trip_fuel_cost_usd,
+                "recommended_station": fuel_stop_to_dict(self.fuel.recommended_station),
                 "stops": [asdict(stop) for stop in self.fuel.stops],
+                "assumptions": self.fuel.assumptions,
             },
             "external_api_calls": {
                 "osrm_route": 1,

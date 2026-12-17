@@ -63,7 +63,10 @@
     <div class="meta">
       {{ distance_miles }} miles · {{ duration_hours }} hours · {{ stops|length }} fuel stop{{ stops|length|pluralize }}
     </div>
-    <div class="cost">Total fuel: ${{ total_cost_usd }} ({{ total_gallons }} gal @ {{ mpg }} mpg)</div>
+    <div class="cost">Pump spend: ${{ total_cost_usd }} · {{ total_gallons }} gal consumed @ {{ mpg }} mpg</div>
+    {% if estimated_trip_fuel_cost_usd != None %}
+    <div class="meta">Hypothetical trip fuel cost (reference): ${{ estimated_trip_fuel_cost_usd }}</div>
+    {% endif %}
     {% if stops %}
     <ol>
       {% for stop in stops %}
@@ -71,13 +74,13 @@
         <strong>{{ stop.name }}</strong><br>
         <span class="stop">
           {{ stop.city }}, {{ stop.state }} · mile {{ stop.distance_along_route_miles }} ·
-          <span class="price">${{ stop.retail_price }}/gal</span> · ${{ stop.cost_usd }}
+          <span class="price">${{ stop.retail_price }}/gal</span> · bought ${{ stop.cost_usd }}
         </span>
       </li>
       {% endfor %}
     </ol>
     {% else %}
-    <p class="meta">No fuel stops required for this distance with a full tank.</p>
+    <p class="meta">No required fuel stops — starting full tank covers this trip (actual pump spend $0).</p>
     {% endif %}
   </div>
   <div id="map"></div>
