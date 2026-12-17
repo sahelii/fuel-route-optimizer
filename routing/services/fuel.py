@@ -8,6 +8,7 @@ cheaper sequence later; we document that trade-off instead of claiming optimalit
 from __future__ import annotations
 
 import bisect
+import math
 from dataclasses import asdict, dataclass
 from decimal import Decimal
 
@@ -166,6 +167,11 @@ def plan_fuel_stops(
     Therefore gallons_purchased can be less than gallons_consumed; the gap is
     covered by the starting tank (net of whatever remains at arrival).
     """
+    try:
+        total_distance_miles = float(total_distance_miles)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("total_distance_miles must be a finite number.") from exc
+
     max_range = float(
         max_range_miles
         if max_range_miles is not None
@@ -174,6 +180,12 @@ def plan_fuel_stops(
     miles_per_gallon = float(
         mpg if mpg is not None else getattr(settings, "VEHICLE_MPG", 10)
     )
+    if not math.isfinite(total_distance_miles):
+        raise ValueError("total_distance_miles must be a finite number.")
+    if not math.isfinite(max_range):
+        raise ValueError("max_range_miles must be a finite number.")
+    if not math.isfinite(miles_per_gallon):
+        raise ValueError("mpg must be a finite number.")
     if total_distance_miles < 0:
         raise ValueError("total_distance_miles cannot be negative.")
     if max_range <= 0:

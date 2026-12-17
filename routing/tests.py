@@ -1,3 +1,4 @@
+import math
 import random
 from decimal import Decimal
 
@@ -189,6 +190,33 @@ class FuelPlannerTests(SimpleTestCase):
             plan_fuel_stops(stations, total_distance_miles=200, max_range_miles=0, mpg=10)
         with self.assertRaises(ValueError):
             plan_fuel_stops(stations, total_distance_miles=-1, max_range_miles=500, mpg=10)
+
+    def test_rejects_non_finite_distance_range_and_mpg(self):
+        stations = [_station(100, "2.50", 1)]
+        with self.assertRaises(ValueError):
+            plan_fuel_stops(
+                stations, total_distance_miles=math.nan, max_range_miles=500, mpg=10
+            )
+        with self.assertRaises(ValueError):
+            plan_fuel_stops(
+                stations, total_distance_miles=math.inf, max_range_miles=500, mpg=10
+            )
+        with self.assertRaises(ValueError):
+            plan_fuel_stops(
+                stations, total_distance_miles=200, max_range_miles=math.nan, mpg=10
+            )
+        with self.assertRaises(ValueError):
+            plan_fuel_stops(
+                stations, total_distance_miles=200, max_range_miles=math.inf, mpg=10
+            )
+        with self.assertRaises(ValueError):
+            plan_fuel_stops(
+                stations, total_distance_miles=200, max_range_miles=500, mpg=math.nan
+            )
+        with self.assertRaises(ValueError):
+            plan_fuel_stops(
+                stations, total_distance_miles=200, max_range_miles=500, mpg=math.inf
+            )
 
     def test_recommend_falls_back_when_no_station_in_initial_range(self):
         # Short trip, but the only corridor station is beyond the first tank.

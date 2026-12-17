@@ -88,10 +88,7 @@ def get_driving_route(
     cleaned_coords = [_parse_lon_lat(point) for point in coords]
 
     distance_meters = _parse_nonnegative_finite(route.get("distance"), "distance")
-    duration_raw = route.get("duration", 0.0)
-    if duration_raw is None:
-        duration_raw = 0.0
-    duration_seconds = _parse_nonnegative_finite(duration_raw, "duration")
+    duration_seconds = _parse_nonnegative_finite(route.get("duration"), "duration")
 
     distance_miles = distance_meters / METERS_PER_MILE
     map_url = _build_map_url(start_lat, start_lon, end_lat, end_lon, cleaned_coords)

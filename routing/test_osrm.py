@@ -90,6 +90,41 @@ class OsrmClientTests(SimpleTestCase):
         self.assertIn("distance", str(ctx.exception).lower())
 
     @patch("routing.services.osrm.requests.get")
+    def test_missing_duration(self, mock_get):
+        mock_get.return_value = _mock_response(
+            {
+                "code": "Ok",
+                "routes": [
+                    {
+                        "distance": 1000,
+                        "geometry": {"coordinates": [[-87.0, 41.0], [-96.0, 32.0]]},
+                    }
+                ],
+            }
+        )
+        with self.assertRaises(RoutingError) as ctx:
+            get_driving_route(41.0, -87.0, 32.0, -96.0)
+        self.assertIn("duration", str(ctx.exception).lower())
+
+    @patch("routing.services.osrm.requests.get")
+    def test_null_duration(self, mock_get):
+        mock_get.return_value = _mock_response(
+            {
+                "code": "Ok",
+                "routes": [
+                    {
+                        "distance": 1000,
+                        "duration": None,
+                        "geometry": {"coordinates": [[-87.0, 41.0], [-96.0, 32.0]]},
+                    }
+                ],
+            }
+        )
+        with self.assertRaises(RoutingError) as ctx:
+            get_driving_route(41.0, -87.0, 32.0, -96.0)
+        self.assertIn("duration", str(ctx.exception).lower())
+
+    @patch("routing.services.osrm.requests.get")
     def test_invalid_coordinates(self, mock_get):
         mock_get.return_value = _mock_response(
             {
