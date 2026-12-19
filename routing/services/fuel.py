@@ -264,7 +264,7 @@ def plan_fuel_stops(
                 "No reachable fuel station provides a feasible "
                 "path to the destination."
             )
-        chosen = _choose_next_stop(feasible)
+        chosen = _choose_next_stop(feasible, position=position, max_range=max_range)
 
         miles_driven = chosen.distance_along_route_miles - position
         gallons = min(miles_driven / miles_per_gallon, tank_capacity_gallons)
@@ -475,14 +475,36 @@ def _base_assumptions(max_range: float, mpg: float, tank_capacity_gallons: float
             "destination in one O(n) pass. Each refill step uses bisect on sorted "
             "mile markers to fetch stations in the current range window, then "
             "picks the cheapest feasible station (ties → farthest). Stops are "
-            "added only when the destination is beyond remaining range."
+            "added only when the destination is beyond remaining range. After a "
+            "refill, stations closer than the minimum stop spacing are skipped "
+            "unless no farther feasible station is reachable."
         ),
     }
 
 
-def _choose_next_stop(candidates: list[RouteStation]) -> RouteStation:
-    min_price = min(float(s.retail_price) for s in candidates)
-    cheapest = [s for s in candidates if abs(float(s.retail_price) - min_price) < 1e-9]
+def _choose_next_stop(
+    candidates: list[RouteStation],
+    *,
+    position: float,
+    max_range: float,
+) -> RouteStation:
+    """
+    Pick the cheapest feasible station, preferring a real driving hop.
+
+    After a refill the tank is full, so a stop a few miles later is not useful.
+    If every feasible station is inside the spacing window, keep the original
+    cheapest choice so sparse corridors still work.
+    """
+    spacing = float(getattr(settings, "FUEL_MIN_STOP_SPACING_MILES", 100))
+    spacing = min(max(spacing, 0.0), max_range)
+    progressed = [
+        station
+        for station in candidates
+        if station.distance_along_route_miles + 1e-9 >= position + spacing
+    ]
+    pool = progressed or candidates
+    min_price = min(float(s.retail_price) for s in pool)
+    cheapest = [s for s in pool if abs(float(s.retail_price) - min_price) < 1e-9]
     return max(cheapest, key=lambda s: s.distance_along_route_miles)
 
 

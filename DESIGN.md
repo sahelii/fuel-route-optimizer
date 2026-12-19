@@ -13,7 +13,8 @@ Stop selection is a **feasibility-aware greedy**:
 1. Precompute which stations can still reach the destination (one O(n) pass)
 2. Stop only when the destination is beyond remaining range
 3. Among stations reachable with the current tank that pass the feasibility check, pick the cheapest (ties → farthest)
-4. If none are feasible, fail rather than choosing an unsafe stop
+4. After a refill, skip stations closer than 100 miles unless no farther feasible station is reachable
+5. If none are feasible, fail rather than choosing an unsafe stop
 
 This is **not** globally optimal. A more expensive stop early can sometimes unlock a cheaper sequence later. The assignment asks for cost-effective stops along the route; this planner returns required fuel-up locations a driver would actually use, not optional 1-gallon top-ups.
 

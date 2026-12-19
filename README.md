@@ -22,6 +22,12 @@ python manage.py load_fuel_stations --clear
 python manage.py runserver
 ```
 
+If `python manage.py` says Django is missing, the virtualenv is not active. Use:
+
+```bash
+.venv/bin/python manage.py runserver
+```
+
 Optional: `docker compose up --build`
 
 ## API
@@ -109,7 +115,7 @@ A Postman collection is in `postman/`.
 1. Resolve start/finish with a local US cities file (no geocoding API)
 2. Fetch the drive route once from OSRM
 3. Keep truck stops near the route corridor (from the imported CSV)
-4. Add a stop only when the destination is beyond remaining range; pick the cheapest feasible reachable station
+4. Add a stop only when the destination is beyond remaining range; pick the cheapest feasible reachable station, skipping tiny hop stops after a refill
 5. Cache identical start/finish pairs in-process
 
 **Limitation:** station coordinates are **city-level** (CSV has no lat/lon), so map pins and corridor placement are approximate — same-city stops can overlap. See [DESIGN.md](DESIGN.md).

@@ -131,6 +131,8 @@ VEHICLE_MPG = 10
 # City-centroid stations need a wider corridor than street-level pins.
 FUEL_CORRIDOR_MILES = 15
 ROUTE_SAMPLE_EVERY_MILES = 5
+# After a refill the tank is full, so skip tiny hop stops unless the corridor is sparse.
+FUEL_MIN_STOP_SPACING_MILES = 100
 
 # In-process cache for identical start/finish pairs (skips repeat OSRM calls).
 CACHES = {

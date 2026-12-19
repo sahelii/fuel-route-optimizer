@@ -96,6 +96,32 @@ class FuelPlannerTests(SimpleTestCase):
         plan = plan_fuel_stops(stations, total_distance_miles=900, max_range_miles=500, mpg=10)
         self.assertEqual(plan.stops[0].opis_id, 2)
 
+    def test_skips_tiny_hop_when_farther_feasible_stop_exists(self):
+        stations = [
+            _station(400, "2.50", 1),
+            _station(415, "2.90", 2),
+            _station(700, "3.00", 3),
+        ]
+        plan = plan_fuel_stops(
+            stations, total_distance_miles=1100, max_range_miles=500, mpg=10
+        )
+        self.assertEqual([stop.opis_id for stop in plan.stops], [1, 3])
+        self.assertGreaterEqual(
+            plan.stops[1].distance_along_route_miles
+            - plan.stops[0].distance_along_route_miles,
+            100,
+        )
+
+    def test_keeps_close_stop_when_it_is_the_only_feasible_option(self):
+        stations = [
+            _station(400, "2.90", 1),
+            _station(450, "3.10", 2),
+        ]
+        plan = plan_fuel_stops(
+            stations, total_distance_miles=940, max_range_miles=500, mpg=10
+        )
+        self.assertEqual([stop.opis_id for stop in plan.stops], [1, 2])
+
     def test_impossible_route_raises(self):
         stations = [_station(600, "3.00", 1)]
         with self.assertRaises(FuelPlanningError):

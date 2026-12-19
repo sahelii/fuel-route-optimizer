@@ -12,7 +12,7 @@ CACHE_TTL_SECONDS = 60 * 60  # 1 hour
 def _cache_key(start: str, finish: str) -> str:
     raw = f"{start.strip().lower()}|{finish.strip().lower()}"
     digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
-    return f"route-plan:v1:{digest}"
+    return f"route-plan:v2:{digest}"
 
 
 def get_cached_plan(start: str, finish: str) -> dict | None:
