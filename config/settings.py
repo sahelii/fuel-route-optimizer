@@ -128,7 +128,8 @@ OSRM_BASE_URL = 'https://router.project-osrm.org'
 # Vehicle + fuel-planning defaults (assessment constraints).
 VEHICLE_MAX_RANGE_MILES = 500
 VEHICLE_MPG = 10
-FUEL_CORRIDOR_MILES = 10
+# City-centroid stations need a wider corridor than street-level pins.
+FUEL_CORRIDOR_MILES = 15
 ROUTE_SAMPLE_EVERY_MILES = 5
 
 # In-process cache for identical start/finish pairs (skips repeat OSRM calls).

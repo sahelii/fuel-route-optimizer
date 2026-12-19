@@ -42,7 +42,7 @@ curl "http://127.0.0.1:8000/api/route/?start=Chicago,%20IL&finish=Dallas,%20TX"
 
 | Field | Meaning |
 |-------|---------|
-| `total_cost_usd` | Actual pump spend after departure |
+| `total_cost_usd` | Pump spend at required stops after departure |
 | `gallons_consumed` | `distance / mpg` |
 | `gallons_purchased` | Gallons bought at required stops |
 | `estimated_trip_fuel_cost_usd` | Hypothetical reference only |
@@ -79,6 +79,16 @@ A Postman collection is in `postman/`.
         "gallons_purchased": 30.2,
         "cost_usd": 87.55,
         "geocode_precision": "city"
+      },
+      {
+        "name": "RAPID ROBERTS #122",
+        "city": "Joplin",
+        "state": "MO",
+        "retail_price": 2.899,
+        "distance_along_route_miles": 578.97,
+        "gallons_purchased": 27.7,
+        "cost_usd": 80.29,
+        "geocode_precision": "city"
       }
     ],
     "assumptions": {
@@ -92,14 +102,14 @@ A Postman collection is in `postman/`.
 }
 ```
 
-`total_cost_usd` is actual pump spend; `estimated_trip_fuel_cost_usd` is hypothetical. Short trips can return `stops: []` and `total_cost_usd: 0`.
+`total_cost_usd` is actual pump spend at required stops; `estimated_trip_fuel_cost_usd` is hypothetical. Short trips can return `stops: []` and `total_cost_usd: 0`.
 
 ## Approach
 
 1. Resolve start/finish with a local US cities file (no geocoding API)
 2. Fetch the drive route once from OSRM
 3. Keep truck stops near the route corridor (from the imported CSV)
-4. Pick stops with a feasibility-aware greedy (cheapest feasible reachable stop; not a global optimum)
+4. Add a stop only when the destination is beyond remaining range; pick the cheapest feasible reachable station
 5. Cache identical start/finish pairs in-process
 
 **Limitation:** station coordinates are **city-level** (CSV has no lat/lon), so map pins and corridor placement are approximate — same-city stops can overlap. See [DESIGN.md](DESIGN.md).

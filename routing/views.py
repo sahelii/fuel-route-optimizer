@@ -97,8 +97,7 @@ def route_api(request):
     """
     GET /api/route/?start=Chicago,%20IL&finish=Dallas,%20TX
 
-    Returns route map data, cost-effective (feasibility-aware greedy — not
-    globally optimal) fuel stops, and fuel cost fields.
+    Returns route map data, cost-effective fuel stops, and fuel cost fields.
     """
     started = time.perf_counter()
     start, finish, error = _parse_endpoints(request)

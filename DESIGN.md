@@ -11,22 +11,23 @@ Stations are loaded from the assessment CSV into SQLite. Because the CSV has no 
 Stop selection is a **feasibility-aware greedy**:
 
 1. Precompute which stations can still reach the destination (one O(n) pass)
-2. Among stations reachable with the current tank that pass that check, pick the cheapest (ties → farthest)
-3. If none are feasible, fail rather than choosing an unsafe stop
+2. Stop only when the destination is beyond remaining range
+3. Among stations reachable with the current tank that pass the feasibility check, pick the cheapest (ties → farthest)
+4. If none are feasible, fail rather than choosing an unsafe stop
 
-This is **not** globally optimal. A more expensive stop early can sometimes unlock a cheaper sequence later; a full DP was skipped given city-level location noise and assessment scope.
+This is **not** globally optimal. A more expensive stop early can sometimes unlock a cheaper sequence later. The assignment asks for cost-effective stops along the route; this planner returns required fuel-up locations a driver would actually use, not optional 1-gallon top-ups.
 
 ### Complexity
 
 - Sorting corridor candidates by mile marker: **O(n log n)**
 - One **O(n)** backward pass marks which stations can still reach the destination
-- Each refill step uses **bisect** on sorted mile markers to load only stations in `(position, position+range]` — **O(log n + k)** where **k** is the window size (not a full O(n) scan)
+- Each refill step uses **bisect** on sorted mile markers to load only stations in `(position, position+range]` — **O(log n + k)** where **k** is the window size
 - Feasibility filter + pick cheapest among those k candidates: **O(k)**
-- Overall: **O(n log n + S·log n + Σ kᵢ)** for S required stops — not O(S·n)
+- Overall: **O(n log n + S·log n + Σ kᵢ)** for S required stops
 
 ## Cost accounting
 
-The assessment specifies a **500-mile max range** and **10 mpg**, but does not say how full the tank is at departure. We treat max range as tank capacity and **assume a full tank at start** — the usual reading for range-constrained routing, and the only simple model that makes “trips under 500 miles need no stop” work without inventing a start-of-trip fill.
+The assessment specifies a **500-mile max range** and **10 mpg**, but does not say how full the tank is at departure. We treat max range as tank capacity and **assume a full tank at start**.
 
 - `total_cost_usd` is money spent at pumps **after** departure (initial tank is already owned)
 - Each required stop purchases only the gallons burned since the last fill, capped at tank capacity

@@ -105,7 +105,7 @@ class Command(BaseCommand):
         except (InvalidOperation, TypeError, ValueError):
             return None
 
-        if price <= 0:
+        if not price.is_finite() or price <= 0:
             return None
 
         city = (row.get("City") or "").strip()

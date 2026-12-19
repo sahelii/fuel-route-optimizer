@@ -32,6 +32,8 @@ class LoadFuelStationsTests(TestCase):
                     "103,Bad Price,4 Main,Chicago,IL,1,not-a-number",
                     "104,Zero Price,5 Main,Chicago,IL,1,0",
                     "105,Negative Price,6 Main,Chicago,IL,1,-1.5",
+                    "106,NaN Price,8 Main,Chicago,IL,1,NaN",
+                    "107,Inf Price,9 Main,Chicago,IL,1,Infinity",
                     ",No Id,7 Main,Chicago,IL,1,2.5",
                 ]
             ),
